@@ -3,6 +3,7 @@ import { store } from './store.js';
 import { round2, situacaoPagamento, norm, STATUS_OS_ABERTO } from './util.js';
 import { idRastreio } from './rastreio-hash.js';
 import { pixPayload } from './pix.js';
+import { SITE_URL } from './config.js';
 
 export const pagamentosDo = (orcId) => store.lista('pagamentos').filter((p) => p.orcamentoId === orcId)
   .sort((a, b) => (a.data || '').localeCompare(b.data || '') || (a.numero || 0) - (b.numero || 0));
@@ -163,7 +164,7 @@ export function documentosPublicos(os) {
 
 /** Link público para o cliente acompanhar a OS. */
 export function linkAcompanhar(codigo) {
-  return new URL('acompanhar.html?os=' + encodeURIComponent(codigo), location.href.split('#')[0].replace(/[^/]*$/, '')).href.replace(/\?demo&?/, '?');
+  return new URL('acompanhar.html?os=' + encodeURIComponent(codigo), SITE_URL).href;
 }
 
 /** Clientes cuja última OS foi entregue há 11 meses ou mais (lembrete de manutenção preventiva). */

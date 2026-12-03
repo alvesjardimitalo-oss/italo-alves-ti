@@ -1,0 +1,15 @@
+{
+  "name": "migrar-firebase-ti",
+  "private": true,
+  "type": "module",
+  "description": "Copia ti/** do projeto high-os para o projeto próprio da Ítalo InfoTec e da Karen.",
+  "scripts": {
+    "conferir": "node copiar.mjs conferir",
+    "copiar": "node copiar.mjs copiar",
+    "comparar": "node copiar.mjs comparar",
+    "faltantes": "node copiar.mjs faltantes"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.4.0"
+  }
+}

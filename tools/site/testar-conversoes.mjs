@@ -73,6 +73,5 @@ assert(regras.includes('match /ti/base/metricasSite/{eventoId}'), 'Regras de col
 for(const campo of ['telefone','whatsapp','nome','mensagem','email']) {
   assert(!/request\.resource\.data\.keys\(\)\.hasOnly\(\['tipo', 'categoria', 'pagina', 'canal', 'criadoEm',/.test(regras),'Dados pessoais inesperados nas regras');
 }
-const politica=ler('politica-de-privacidade.html');
-assert(politica.includes('Métricas de uso opcionais'),'Informação de privacidade não gerada');
+// A política de privacidade é página do site (repositório high-os-dev), conferida lá.
 console.log('OK: classificação segura, funil de conversões, privacidade, painel e regras preparadas.');

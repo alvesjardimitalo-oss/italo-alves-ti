@@ -43,8 +43,7 @@ try {
 } finally { console.warn = warn; }
 
 for (const [arquivo, marca] of [
-  ['leads.js', 'F.getFirestore(app)'],
-  ['ferramentas/rastreio.js', 'F.getFirestore(app)'],
+  // leads.js e ferramentas/rastreio.js são do site (repositório high-os-dev), conferidos lá.
   ['store.js', 'A.getAuth(app)'],
 ]) {
   const texto = readFileSync(new URL('../../assets/js/' + arquivo, import.meta.url), 'utf8');

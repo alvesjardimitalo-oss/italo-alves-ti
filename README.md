@@ -1,68 +1,12 @@
-# Ítalo InfoTec · site + sistema da assistência técnica
+# Ítalo InfoTec · sistema da assistência técnica
 
-O projeto tem duas partes:
+Este repositório tem **só o sistema** (OS, orçamentos, notas, pagamentos, pedidos do site, consórcios e sacolas da Karen) e o código dos **bots do Discord**.
 
-- **Site público** (`index.html` e `dicas/`): apresenta os serviços, traz dicas e explicações de problemas e tem o assistente **"Fale comigo"**. O assistente monta o pedido do cliente, manda para o WhatsApp e salva o contato como **lead** no sistema.
-- **Sistema** (`sistema.html`, link "área técnica" no rodapé do site): a parte de gestão, descrita abaixo.
-
-### Domínio próprio
-
-- Site oficial preparado: **https://italoinfotec.com.br/**
-- Domínio registrado no Registro.br (registro/pagamento informado pelo proprietário em 06/11/2026).
-- Hospedagem: GitHub Pages; os dados continuam no Firestore do projeto `high-os`.
-- Enquanto o DNS e o HTTPS não estiverem operacionais, mantenha a versão atual na `main` e não incorpore a proposta de migração para evitar indisponibilidade.
-
-### Editar o site (sem programar)
-
-O conteúdo editável do site fica em **`conteudo/`** (restaurado a partir das páginas publicadas). Altere apenas os arquivos dessa pasta pelo GitHub e faça commit na branch `main`; a ação **Gerar site** produzirá as páginas novamente. Antes de editar, confira os dados de empresa e textos restaurados.
-
-| Arquivo | O que controla |
-|---|---|
-| `site.json` | WhatsApp, e-mail, horário, região, links do Google/Instagram, texto e foto do "Sobre", plano anual |
-| `cidades.json` | cidades atendidas. Cada uma vira uma página própria no Google ("Manutenção de notebook em …") |
-| `precos.json` | tabela "a partir de". Fica escondida enquanto os valores estiverem vazios |
-| `galeria.json` | fotos de antes e depois (envie as fotos para `assets/galeria/`) |
-| `avaliacoes.json` | avaliações reais copiadas do seu Perfil no Google |
-| `artigos.json` | dicas e artigos (o texto é HTML simples) |
-
-Não edite `index.html`, `dicas/`, `ferramentas/` e as outras páginas geradas: o gerador sobrescreve essas páginas.
-
-**Proteção de páginas editadas à mão:** o gerador guarda em `tools/site/gerado.json` o que ele mesmo gravou. Se uma página foi alterada direto no HTML (como a página inicial, serviços, empresas e problemas), ele **não a sobrescreve** e lista essa página no log do *Gerar site*. Para forçar a regeneração completa (descarta edições manuais): `python tools/site/gerar.py --forcar`.
-
-O `sitemap.xml` é montado varrendo todas as páginas públicas com URL canônica (inclusive as criadas à mão, como `desenvolvimento/` e `planos/`); o `lastmod` só muda quando a página muda. A promoção `sacola-misteriosa/` também entra.
-
-### Ferramentas do site
-Check-up do computador, Consertar ou trocar?, Monte seu PC, Teste de velocidade e Teste de teclado/tela/som/microfone/câmera. O resultado de cada uma pode ser enviado ao técnico pelo "Fale comigo".
-
-### Acompanhar OS
-Ao salvar uma OS, o sistema publica **status, equipamento, datas, recado e informações do orçamento quando existentes** num identificador calculado a partir do código da OS e dos últimos 8 dígitos do telefone do cliente. Evite dados pessoais ou confidenciais no campo de recados. O cliente consulta em `acompanhar.html` com esses dois dados. Na consulta aparecem também os **documentos da OS** — comprovante de entrada, orçamentos, notas de serviço e recibos — para ver, imprimir ou salvar em PDF, com o PIX do saldo quando houver chave PIX cadastrada. Esses documentos vão no mesmo registro público do rastreio, **sem nome, CPF, telefone ou endereço do cliente**, e são republicados quando a OS, o orçamento, a nota ou um pagamento é salvo. Para publicar os documentos das OS antigas, use *Configurações › Publicar status de todas as OS*. Não há mudança de regras do Firestore: o rastreio já é público só para quem tem o ID exato. O comprovante de entrada já sai com o QR Code dessa página. O campo "Recado para o cliente" da OS aparece lá.
-
-### Captar clientes (leads)
-
-- Cada pedido feito no assistente aparece em **Pedidos do site**, dentro do sistema. Lá dá para responder pelo WhatsApp com um clique, anotar o andamento e transformar o pedido em cliente.
-- Em **Divulgação e indicação**, dentro do sistema, você gera links com etiqueta de origem e QR Codes para Instagram, Google, cartão, panfleto e adesivo. Também gera o link de indicação de cada cliente (`?ref=Nome`) e vê de onde vêm os pedidos e quem mais indica.
-- Em **Lembretes de manutenção** aparecem os clientes com a última OS entregue há 11 meses ou mais, com a mensagem pronta para o WhatsApp.
-- Para aparecer no Google:
-  - cadastre o site no **Google Search Console** e envie o `sitemap.xml`;
-  - crie ou atualize o **Perfil da Empresa no Google** (Google Meu Negócio) apontando para o site.
-
-### Preparação do Firebase App Check (sem bloquear os clientes)
-
-O projeto **high-os** é compartilhado entre a Ítalo InfoTec e outros aplicativos. O App Check é aplicado por **serviço/projeto Firebase** (por exemplo, Cloud Firestore), não somente à coleção `ti/base/leads`. **Não ative o botão de enforcement do Firestore** enquanto os outros aplicativos que usam este projeto não estiverem registrados e enviando App Check: isso poderia interromper o High OS.
-
-O código da Ítalo InfoTec já contém a inicialização opcional em `assets/js/app-check.js`, executada antes da primeira operação Firebase em pedidos, rastreamento e área administrativa. No estado padrão, a variável `APP_CHECK_SITE_KEY` em `assets/js/config.js` está vazia, então **nada é ativado e o funcionamento atual permanece inalterado**.
-
-Passos para completar com segurança:
-
-1. No projeto **high-os**, Google Cloud Console, crie uma **chave pública de site** reCAPTCHA Enterprise do tipo Web / baseada em pontuação. Autorize `italoinfotec.com.br` e, se necessário, `www.italoinfotec.com.br`. Não habilite desafio por checkbox e não autorize `localhost` na chave de produção.
-2. No **Firebase Console → Security → App Check → Apps**, registre o aplicativo Web com o mesmo App ID de `assets/js/config.js` usando essa chave Enterprise. Não confunda a chave pública com segredos nem com tokens de depuração.
-3. Preencha a **chave pública de site** em `APP_CHECK_SITE_KEY` (arquivo `assets/js/config.js`) e publique pelo fluxo habitual de PR e testes; valide um pedido real autorizado e uma consulta de OS.
-4. No console **App Check → APIs → Cloud Firestore**, acompanhe os indicadores de solicitações verificadas/sem token. **Mantenha enforcement desativado nesta etapa**. Só habilite após adaptar e verificar todos os clientes Firebase do mesmo projeto (inclusive o High OS); alternativamente, isole a assistência técnica em um projeto Firebase próprio e planeje a migração de dados e acesso.
-5. **Não habilite enforcement de Authentication** até confirmar o suporte a App Check em todos os fluxos de login. O App Check não substitui regras do Firestore, autenticação ou limitação de requisições.
-
-A chave Enterprise do **site** é pública, mas *tokens de depuração, credenciais de servidor e chaves secretas não devem ir para o GitHub*. Atestados podem consumir a cota gratuita da API reCAPTCHA Enterprise e gerar cobranças além dela; confira a cobrança e limites no console antes de registrar a chave.
-
-Para os pedidos funcionarem, as **regras efetivamente publicadas** no Firestore precisam do bloco `ti/base/leads`. O arquivo `firebase/regras-ti.rules` é apenas um trecho (não é um ruleset independente); o `firestore.rules` do projeto `high-os-dev` contém uma cópia. Verifique a versão publicada no Console antes de divulgar. O formulário agora só diz que registrou um pedido após o Firebase confirmar a gravação.
+- **Endereço do sistema:** https://alvesjardimitalo-oss.github.io/italo-alves-ti/sistema.html. O link "área técnica" de italoinfotec.com.br leva para cá.
+- **Sites públicos** (italoinfotec.com.br, loja e consórcio da Karen): repositório **`high-os-dev`**. Links que o sistema gera para o cliente (acompanhar OS, campanhas, indicação, loja) usam `SITE_URL` de `assets/js/config.js`.
+- **Firebase:** projeto `high-os`, área `ti/...`. Para separar num projeto próprio, siga `MIGRAR-FIREBASE.md`.
+- **Validação:** a ação **Validar sistema** roda em todo PR (sintaxe, conversões, login no iPhone, App Check, loja, regras).
+- **App Check:** a chave reCAPTCHA atual foi registrada para `italoinfotec.com.br`. Antes de ligar o enforcement, inclua `alvesjardimitalo-oss.github.io` nos domínios da chave, porque o sistema agora abre por esse endereço.
 
 Sistema web para a assistência técnica em informática. Controla:
 
@@ -84,32 +28,20 @@ Imprime em **A4** e em **impressora térmica de bobina 80 mm**, com **QR Code PI
 1. **Ativar o GitHub Pages:** no repositório, abra *Settings › Pages › Build and deployment*. Escolha *Deploy from a branch*, branch `main` e pasta `/ (root)`. O endereço fica `https://alvesjardimitalo-oss.github.io/italo-alves-ti/`.
 2. **Liberar o acesso no Firestore:**
    - abra *Firebase Console › projeto high-os › Firestore Database › Regras*;
-   - cole o bloco de [`firebase/regras-ti.rules`](firebase/regras-ti.rules) **antes** da regra final `match /{document=**}`. O `firestore.rules` do repositório `high-os-dev` já está com esse bloco, então basta colar o arquivo inteiro de lá;
+   - cole o arquivo inteiro `firestore.rules` do repositório **`high-os`** (ele já traz o bloco de [`firebase/regras-ti.rules`](firebase/regras-ti.rules));
    - clique em **Publicar**.
 3. **Domínio autorizado:** em *Authentication › Settings › Authorized domains*, confira se `alvesjardimitalo-oss.github.io` está na lista. Ele já está lá por causa do High OS.
 4. Entre no sistema, abra **Configurações** e preencha os dados da empresa e a **chave PIX**.
 
 
-## Verificações antes de divulgar
+## Verificações antes de publicar
 
-- Abra um pull request: a ação **Validar site** confere o Python do gerador, a sintaxe dos arquivos JavaScript, os links locais, os títulos, as URLs canônicas e o sitemap.
-- Após um commit em `conteudo/` na `main`, confira a execução de **Gerar site** no GitHub Actions. Não divulgue a atualização se a ação falhar.
+- Abra um pull request: a ação **Validar sistema** confere a sintaxe do JavaScript e os testes do sistema. O site tem a própria validação no repositório `high-os-dev`.
 - Faça um pedido de teste no site (sem `?demo`) e confirme que apareceu em **Pedidos do site**; confira também a abertura da mensagem no WhatsApp.
 - Faça login no sistema com o usuário autorizado e confira a recusa para contas não autorizadas. Confirme as regras publicadas no Firebase; o código do repositório sozinho não comprova a regra em produção.
 - Teste acompanhamento de OS usando uma OS de teste, o código e o telefone correspondentes.
 - Para reduzir spam automatizado, considere ativar Firebase App Check (reCAPTCHA Enterprise) no Console e acompanhar custos/limites de escrita. O anti-spam local não é uma garantia contra bots.
 - A página pública não usa ferramenta de métricas de visitas por padrão. Para medir campanhas, configure o Search Console e, se usar Analytics, atualize a política de privacidade e as escolhas de consentimento conforme aplicável.
-
-## Trocar para domínio próprio (somente depois de registrar)
-
-1. O domínio **italoinfotec.com.br** foi definido no arquivo `CNAME` nesta alteração. Ao incorporá-la na branch `main`, confirme em **Settings → Pages → Custom domain** que aparece `italoinfotec.com.br`.
-   No Registro.br, usando o DNS do Registro.br no **modo avançado**, crie quatro registros **A** para `@` apontando para `185.199.108.153`, `185.199.109.153`, `185.199.110.153` e `185.199.111.153`, além de **CNAME** de `www` para `alvesjardimitalo-oss.github.io`. Salve a zona DNS. Não altere outros registros MX/TXT de e-mail.
-2. Antes de publicar os links, verifique que o domínio aponta para o site e que HTTPS pode ser ativado.
-3. A configuração `conteudo/site.json` → `base` já foi preparada como `https://italoinfotec.com.br/`. Ao incorporar esta alteração, **Gerar site** atualizará as URLs canônicas, dados estruturados, sitemap e links de compartilhamento.
-4. No Firebase Authentication do projeto **high-os**, inclua **`italoinfotec.com.br`** em **Authorized domains** e teste o login pelo novo endereço. Se for utilizar o subdomínio `www` diretamente para login, adicione também `www.italoinfotec.com.br`.
-5. Teste links de campanhas, QR Codes e acompanhamento das OS e atualize os links no Perfil da Empresa no Google e no Search Console.
-
-**Atenção:** a ativação deste commit na `main` deve ocorrer depois do apontamento de DNS no Registro.br, pois configurar `CNAME` pode fazer o endereço antigo redirecionar ao novo domínio antes de ele estar acessível. Nunca altere os registros DNS de e-mail ou remova dados do Firebase como parte desta migração.
 
 ## Trazer os dados do sistema antigo (WAMP)
 
@@ -138,13 +70,7 @@ O Chrome guarda essas opções para as próximas impressões.
 ## Estrutura
 
 ```
-index.html              site público (serviços, problemas, dicas, FAQ)
-dicas/                  artigos de dicas (um HTML por artigo)
 sistema.html            sistema (login + telas)
-assets/css/site.css     visual do site
-assets/js/site.js       assistente "Fale comigo"
-assets/js/site-config.js WhatsApp, horário e região (GERADO; edite conteudo/site.json)
-assets/js/leads.js      grava o pedido no Firestore
 imprimir.html           impressão A4 / 80 mm
 assets/css/app.css      identidade visual (tema escuro e claro)
 assets/css/imprimir.css layout dos documentos
@@ -157,6 +83,9 @@ assets/js/pix.js        PIX copia e cola (padrão BCB, CRC16)
 assets/vendor/qrcode.js gerador de QR Code (MIT, Kazuhiko Arase)
 firebase/regras-ti.rules regras de acesso do Firestore
 tools/exportar_para_firebase.php  exportação do sistema antigo
+tools/migrar-firebase/  cópia de ti/ para um projeto Firebase próprio (MIGRAR-FIREBASE.md)
+tools/bots/monitor.py   monitor dos bots (ação "Monitor dos bots do Discord")
+karen-bot/              bot do Discord da Karen
 ```
 
 ## Dados no Firestore
@@ -172,22 +101,6 @@ ti/base/notas/{id}         cópia congelada do orçamento e dos pagamentos, gara
 ti/base/meta/config        dados da empresa e PIX
 ti/base/meta/contadores    numeração sequencial (os, orcamento, recibo, nota)
 ```
-
-## Alvesinho — atendimento virtual e conversão
-
-O **Alvesinho** é o assistente virtual automatizado da Ítalo InfoTec. Não usa API de IA, nem oferece diagnóstico remoto definitivo:
-- possui avatar próprio em `assets/img/alvesinho.svg`;
-- usa aproximadamente 28 situações da base `assets/js/alvesinho-conhecimento.js` para responder por sintomas e orientar cuidados seguros;
-- permite selecionar categorias ou escrever uma descrição livre, encaminhando para o formulário de orçamento existente e WhatsApp;
-- a página inicial mostra 8 situações em destaque; o catálogo com 20 sintomas fica em `problemas/`, administrado em `conteudo/sintomas.json` (não renomear seus IDs sem ajustar a base do Alvesinho);
-- o simulador `ferramentas/upgrade.html` ajuda a avaliar SSD/RAM por uso e configuração, sem prometer ganho ou preço;
-- dados de contato só são enviados ao Firebase após o visitante preencher e concluir o fluxo de orçamento, preservando App Check e `?demo`.
-- em caso de líquidos, bateria estufada ou risco elétrico, o assistente prioriza cuidado e interromper o uso, em vez de ensinar intervenções arriscadas.
-
-Para editar a home, altere `conteudo/sintomas.json`; os arquivos HTML são regenerados pelo workflow `Gerar site`. Para adicionar conhecimento, ajuste `assets/js/alvesinho-conhecimento.js`. Para estilo, use `assets/css/site.css`. Os fluxos estão em `assets/js/site.js`.
-
-Métricas de conversão (contatos, origem de campanha, status) continuam disponíveis em **Pedidos do site**. Não há automação de envio de mensagens ou contato não solicitado.
-
 
 ## Painel de conversões e métricas com consentimento
 
@@ -205,38 +118,6 @@ A nova regra de Firestore em `firebase/regras-ti.rules` deve ser **incorporada a
 O Firebase `high-os` é compartilhado. **Não ative enforcement geral do App Check** para o Firestore enquanto o High OS e os demais aplicativos não estiverem preparados. A API pública de métricas não possui limite de escrita imposto pelo Firestore Rules; monitore as cotas e eventuais abusos. Para alto tráfego, prefira mover a coleta para uma função server-side com App Check obrigatório e rate limiting.
 
 Quando a regra for publicada, abra o site, permita métricas, converse com o Alvesinho e confira depois `sistema.html#/conversoes`. No modo demo, utilize `?demo` em ambas as páginas para verificar os eventos sem gravar no Firebase.
-
-## Arquitetura modular do site (novembro de 2026)
-
-**A home é uma vitrine, não um catálogo inteiro.** Oferece oito sintomas, quatro serviços, três ferramentas, Alvesinho, passo a passo, informações de atendimento, avaliações, três artigos recentes e perguntas frequentes. As páginas internas apresentam o conteúdo completo.
-
-| Mudança desejada | Arquivo de origem |
-| --- | --- |
-| Texto, blocos e links da **home** | `tools/site/paginas/home.py` |
-| Catálogo **Problemas comuns** e **Serviços** | `tools/site/paginas/catalogos.py` |
-| Geração de páginas de artigos | `tools/site/paginas/dicas.py` |
-| Criar/alterar artigos | `conteudo/artigos.json` |
-| Sintomas do catálogo, categoria, vínculo com artigo | `conteudo/sintomas.json` |
-| Respostas técnicas do Alvesinho | `assets/js/alvesinho-conhecimento.js` |
-| Chat e botões do site | `assets/js/site.js` |
-| Aparência e responsividade | `assets/css/site.css` |
-| Layout compartilhado, páginas administrativas e sitemap | `tools/site/gerar.py` |
-| Verificação de links e arquivos | `tools/site/validar.py` |
-| Testes de conteúdo e arquitetura | `tools/site/testar-arquitetura.mjs` |
-
-Ao editar arquivos em `conteudo/` ou `tools/site/`, o GitHub Actions **Gerar site** recria as páginas e sitemap automaticamente após o merge na branch principal. Não edite `index.html`, `dicas/*.html`, `servicos/index.html` ou `problemas/index.html` manualmente: são arquivos gerados.
-
-**Diagnóstico de falhas:** se apenas uma área apresentar problema, verifique primeiro seu módulo específico. Os testes automáticos percorrem as páginas, conferem referências internas, URLs canônicas, catálogo, artigos e sitemap antes da publicação. O painel administrativo e a coleção de clientes não foram alterados nesta reorganização.
-
-**Produção:** não se alteram dados de clientes, Firestore, autenticação Google, App Check ou métricas nesta mudança. A integração de orçamento e acompanhamento de OS continua a mesma.
-
-## Busca local e navegação aprimorada
-
-- As páginas `problemas/` e `dicas/` oferecem filtro instantâneo: o texto é processado **inteiramente no navegador**, sem envio de consulta ao Firebase nem armazenamento.
-- O campo ignora diferença entre maiúsculas e minúsculas e acentos, aceita várias palavras e exibe quantidade de resultados; se nenhum resultado combina, apresenta caminho para atendimento via Alvesinho.
-- O menu do celular usa `aria-expanded`, fecha ao selecionar link, ao pressionar Escape ou ao tocar fora dele.
-- O componente isolado está em `assets/js/busca-conteudo.js`. A marcação fica em `tools/site/paginas/catalogos.py` e `dicas.py`. Estilos estão em `assets/css/site.css`.
-- Os testes de regressão estão em `tools/site/testar-busca.mjs`. Sem mudança no banco, regras Firebase, login, orçamentos ou OS.
 
 ## Black Friday da Karen: roleta, carrinho e Pix
 

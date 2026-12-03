@@ -4,13 +4,14 @@ import { esc, toast, whatsapp, lerForm, norm, vazio } from '../util.js';
 import { empresa, clientesOrdenados } from '../negocio.js';
 import { qrSvg } from '../../vendor/qrcode.js';
 import { leadsTI } from '../loja-comum.js';
+import { SITE_URL } from '../config.js';
 
 const ORIGENS = [
   ['instagram', 'Instagram (link da bio)'], ['whatsapp-status', 'Status do WhatsApp'], ['google-perfil', 'Perfil da Empresa no Google'],
   ['facebook', 'Facebook'], ['cartao', 'Cartão de visita (impresso)'], ['panfleto', 'Panfleto / cartaz'], ['adesivo', 'Adesivo no equipamento consertado'],
 ];
 
-const siteBase = () => location.href.split('#')[0].split('?')[0].replace(/[^/]*$/, '');
+const siteBase = () => SITE_URL;
 const linkCampanha = (origem, pagina = '') => `${siteBase()}${pagina}?utm_source=${encodeURIComponent(origem)}`;
 const nomeRef = (nome) => (nome || '').trim().split(/\s+/).slice(0, 2).join(' ');
 const linkIndicacao = (nome) => `${siteBase()}?ref=${encodeURIComponent(nomeRef(nome))}`;
@@ -28,7 +29,7 @@ export function tela(el) {
   el.innerHTML = `
     <div class="page-head"><div><div class="crumb">${icon('globe', 14)} gestão</div><h1>Divulgação e indicação</h1>
       <p>Links com etiqueta de origem e QR Codes para saber de onde vêm os pedidos, e links de indicação para os seus clientes.</p></div>
-      <a class="btn" href="./" target="_blank" rel="noopener">${icon('globe', 16)} Abrir o site</a></div>
+      <a class="btn" href="${SITE_URL}" target="_blank" rel="noopener">${icon('globe', 16)} Abrir o site</a></div>
 
     <div class="grid g2">
       <div class="card">

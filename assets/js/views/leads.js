@@ -3,6 +3,7 @@ import { icon } from '../icons.js';
 import { esc, norm, dataBR, formatFone, whatsapp, badge, toast, confirmar, modal, vazio } from '../util.js';
 import { empresa } from '../negocio.js';
 import { leadsTI } from '../loja-comum.js';
+import { SITE_URL } from '../config.js';
 
 /** Remove os códigos internos [ref:...] (sacola) e [cupom:...] (roleta) gravados no detalhe. */
 export const semRef = (t) => String(t || '').replace(/\s*\[(ref|cupom|pedido):[^\]]*\]/g, '');
@@ -15,7 +16,7 @@ export function lista(el, _p, query) {
   el.innerHTML = `
     <div class="page-head">
       <div><div class="crumb">${icon('chat', 14)} atendimento</div><h1>Pedidos do site</h1><p>Contatos enviados pelo assistente "Fale comigo" do site.</p></div>
-      <a class="btn" href="./" target="_blank" rel="noopener">${icon('globe', 16)} Abrir o site</a>
+      <a class="btn" href="${SITE_URL}" target="_blank" rel="noopener">${icon('globe', 16)} Abrir o site</a>
     </div>
     <div id="kpis"></div>
     <div class="filtros"><input type="search" id="q" placeholder="Nome, cidade, problema…"><div class="pills" id="pills"></div></div>
