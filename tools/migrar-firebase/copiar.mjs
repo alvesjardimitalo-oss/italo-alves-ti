@@ -1,7 +1,10 @@
-// Copia tudo que está em ti/ (Ítalo InfoTec e Karen) do projeto high-os para o projeto próprio.
+// Copia do projeto high-os para o projeto próprio tudo que é da Ítalo InfoTec e da Karen:
+// a área ti/ (sistema e sites) e as coleções dos bots do Discord (ex.: discord_infotec...).
+// Regra: copia TODAS as coleções da raiz, menos as do High OS (users, hos, highos).
+// Antes de copiar, "conferir" mostra a lista para você revisar.
 //
 //   node copiar.mjs conferir   → só conta os documentos na origem (não grava nada)
-//   node copiar.mjs copiar     → copia ti/** para o destino (não apaga nada na origem)
+//   node copiar.mjs copiar     → copia as coleções listadas para o destino (não apaga nada na origem)
 //   node copiar.mjs comparar   → confere documento a documento se o destino ficou igual à origem
 //   node copiar.mjs faltantes  → copia só o que ainda não existe no destino (pedidos que chegaram
 //                                durante a troca), sem tocar no que já foi alterado no projeto novo
@@ -41,7 +44,7 @@ if (modo !== 'conferir') {
   console.log(`Origem: ${chaveOrigem.project_id}`);
 }
 
-/** Percorre ti/ inteiro: documentos e subcoleções, inclusive documentos "vazios" que só têm subcoleções. */
+/** Percorre as coleções inteiras: documentos e subcoleções, inclusive documentos "vazios" que só têm subcoleções. */
 async function* percorrer(colecoes) {
   for (const col of colecoes) {
     const refs = await col.listDocuments();
@@ -53,7 +56,14 @@ async function* percorrer(colecoes) {
   }
 }
 
-const raiz = origem.collection('ti');
+// Coleções da raiz que pertencem ao High OS (painel do Ilegal) e ficam no projeto high-os.
+const DO_HIGH_OS = new Set(['users', 'hos', 'highos']);
+const todasRaiz = (await origem.listCollections()).map((c) => c.id).sort();
+const colecoes = todasRaiz.filter((id) => !DO_HIGH_OS.has(id));
+console.log('Ficam no High OS: ' + (todasRaiz.filter((id) => DO_HIGH_OS.has(id)).join(', ') || '(nenhuma)'));
+console.log('Serão copiadas:   ' + (colecoes.join(', ') || '(nenhuma)'));
+if (!colecoes.includes('ti')) { console.error('A coleção ti não foi encontrada na origem. Confira se origem.json é do projeto high-os.'); process.exit(1); }
+const contagem = {};
 let total = 0, gravados = 0, diferentes = 0, faltando = 0;
 let lote = destino ? destino.batch() : null, noLote = 0;
 
@@ -73,8 +83,10 @@ function trocarRefs(v) {
   return v;
 }
 
-for await (const { ref, snap } of percorrer([raiz])) {
+for await (const { ref, snap } of percorrer(colecoes.map((id) => origem.collection(id)))) {
   if (!snap.exists) continue; // documento só com subcoleções: as subcoleções são copiadas mesmo assim
+  const raizDoc = ref.path.split('/')[0];
+  contagem[raizDoc] = (contagem[raizDoc] || 0) + 1;
   total++;
   if (modo === 'copiar') {
     lote.set(destino.doc(ref.path), trocarRefs(snap.data()));
@@ -95,7 +107,7 @@ for await (const { ref, snap } of percorrer([raiz])) {
 if ((modo === 'copiar' || modo === 'faltantes') && noLote) await lote.commit();
 
 console.log('');
-if (modo === 'conferir') console.log(`${total} documentos em ti/ no projeto de origem.`);
+if (modo === 'conferir') console.log(`${total} documentos a copiar: ` + Object.entries(contagem).map(([c, n]) => `${c} ${n}`).join(' · '));
 if (modo === 'copiar') console.log(`Pronto: ${gravados} documentos copiados. Rode "node copiar.mjs comparar" para conferir.`);
 if (modo === 'faltantes') console.log(`${gravados} documento(s) que faltavam foram copiados.`);
 if (modo === 'comparar') {
