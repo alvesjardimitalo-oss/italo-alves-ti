@@ -1,0 +1,5 @@
+# Chaves de serviço: dão acesso total aos projetos. Nunca vão para o GitHub.
+*.json
+!package.json
+!package-lock.json
+node_modules/

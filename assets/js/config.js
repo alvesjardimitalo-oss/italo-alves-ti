@@ -10,6 +10,11 @@ export const FIREBASE_CONFIG = {
   appId: '1:471862600170:web:ff55af6f7e808ff393d293',
 };
 
+// Endereço do SITE público (repositório high-os-dev). O sistema fica em outro endereço
+// (alvesjardimitalo-oss.github.io/italo-alves-ti), então links para o cliente usam este.
+export const SITE_URL = 'https://italoinfotec.com.br/';
+export const SISTEMA_URL = 'https://alvesjardimitalo-oss.github.io/italo-alves-ti/sistema.html';
+
 // Quem pode entrar. A mesma lista precisa estar nas regras do Firestore.
 export const EMAILS_AUTORIZADOS = ['alvesjardim.italo@gmail.com'];
 

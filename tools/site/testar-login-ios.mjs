@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { orientacaoLogin, URL_PAINEL } from '../../assets/js/login-ajuda.js';
 
-assert.equal(URL_PAINEL, 'https://italoinfotec.com.br/sistema.html');
+assert.equal(URL_PAINEL, 'https://alvesjardimitalo-oss.github.io/italo-alves-ti/sistema.html');
 const bloqueado = orientacaoLogin('auth/popup-blocked');
 assert.equal(bloqueado.mostrarAjuda, true);
 assert.match(bloqueado.mensagem, /Safari|Chrome/);

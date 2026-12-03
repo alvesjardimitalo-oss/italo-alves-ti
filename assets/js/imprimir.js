@@ -3,6 +3,7 @@
 import { store } from './store.js';
 import { qrSvg } from '../vendor/qrcode.js';
 import { pixPayload } from './pix.js';
+import { SITE_URL } from './config.js';
 import {
   esc, money, dataBR, dataExtenso, formatDoc, formatFone, enderecoTexto, valorExtenso, numDoc, somaDias, round2,
 } from './util.js';
@@ -97,7 +98,7 @@ function rodape(extra = '') {
 }
 
 function blocoAcompanhar(codigo) {
-  const url = new URL('acompanhar.html?os=' + encodeURIComponent(codigo), location.href).href;
+  const url = new URL('acompanhar.html?os=' + encodeURIComponent(codigo), SITE_URL).href;
   const tam = formato === '80' ? 120 : 90;
   return `<section class="pix"><div class="pix-qr">${qrSvg(url, { tamanho: tam })}</div>
     <div class="pix-txt"><div class="pix-tit">Acompanhe o seu conserto</div>

@@ -16,3 +16,10 @@ for (const c of ['leads/{leadId}', 'metricasSite/{eventoId}', 'rastreio/{rastrei
   assert.ok(r.includes('match /ti/base/' + c), 'faltou o bloco ti/base/' + c);
 assert.equal(conta(/match \/ti\/base\/rastreio\//g), 1, 'bloco do rastreio repetido');
 console.log('OK: regras da TI íntegras e com leads, métricas, rastreio e vagas da Black Friday.');
+
+// O arquivo completo do projeto próprio (MIGRAR-FIREBASE.md) precisa trazer o mesmo bloco /ti.
+{
+  const completo = readFileSync(new URL('../../firebase/firestore-projeto-proprio.rules', import.meta.url), 'utf8');
+  if (!completo.includes(r.trim())) throw new Error('firebase/firestore-projeto-proprio.rules está diferente de firebase/regras-ti.rules: copie o bloco de novo.');
+  console.log('OK: regras do projeto próprio com o mesmo bloco /ti.');
+}

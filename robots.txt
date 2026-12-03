@@ -1,6 +1,0 @@
-User-agent: *
-Allow: /
-Disallow: /sistema.html
-Disallow: /imprimir.html
-Disallow: /tools/
-Sitemap: https://italoinfotec.com.br/sitemap.xml

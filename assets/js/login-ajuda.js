@@ -1,7 +1,7 @@
 // Mensagens seguras de autenticação. O login permanece protegido pelo Google/Firebase.
 // Em GitHub Pages, usar signInWithRedirect sem proxy/mesma origem pode falhar em Safari/iOS;
 // por isso explicamos como abrir o navegador externo ao invés de prometer um fallback frágil.
-export const URL_PAINEL = 'https://italoinfotec.com.br/sistema.html';
+export const URL_PAINEL = 'https://alvesjardimitalo-oss.github.io/italo-alves-ti/sistema.html';
 
 export function orientacaoLogin(codigo) {
   if (codigo === 'auth/popup-closed-by-user' || codigo === 'auth/cancelled-popup-request') {
