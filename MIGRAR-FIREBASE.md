@@ -1,6 +1,6 @@
 # Migrar a Ítalo InfoTec e a Karen para um projeto Firebase próprio
 
-Hoje o sistema, os sites (repositório `high-os-dev`) e os bots usam o projeto **high-os**, o mesmo do painel do Ilegal. Todos os dados ficam em `ti/...`. Com um projeto só deles:
+Hoje o sistema, os sites (repositório `high-os-dev`) e os bots usam o projeto **high-os**, o mesmo do painel do Ilegal. Os dados do sistema e dos sites ficam em `ti/...`; os bots do Discord também gravam coleções próprias na raiz (ex.: `discord_infotec`, `discord_infotec_avaliacoes...`). Com um projeto só deles:
 
 - se alguém lotar os formulários públicos (pedidos, vagas, métricas), a cota gratuita que acaba é a deste projeto, e o High OS continua no ar;
 - dá para ligar o App Check obrigatório sem quebrar o High OS;
@@ -32,10 +32,12 @@ Faça num horário calmo e não use o sistema durante a cópia.
 
 ```
 npm install
-npm run conferir     (conta os documentos em ti/ — não grava nada)
-npm run copiar       (copia ti/ inteiro para o projeto novo — não apaga nada no high-os)
+npm run conferir     (lista as coleções e conta os documentos — não grava nada)
+npm run copiar       (copia para o projeto novo — não apaga nada no high-os)
 npm run comparar     (confere documento a documento; tem que terminar em "Destino igual à origem")
 ```
+
+O script copia **todas as coleções da raiz, menos as do High OS** (`users`, `hos`, `highos`). No `conferir`, confira as linhas "Ficam no High OS" e "Serão copiadas": se aparecer alguma coleção nova do High OS na lista de cópia, avise antes de copiar.
 
 ## 4. App Check do projeto novo (opcional, pode ficar para depois)
 
@@ -61,5 +63,5 @@ Teste: login no sistema, um pedido pelo "Fale comigo", acompanhar uma OS, a loja
 ## 7. Limpar o high-os (só depois de uma semana funcionando)
 
 1. No repositório `high-os`, tire o bloco `/ti` do `firestore.rules` e publique as regras no projeto high-os.
-2. Apague a coleção `ti` no Firestore do high-os (Console › Firestore › `ti` › Excluir coleção).
+2. Apague no Firestore do high-os as coleções que foram copiadas (`ti` e as dos bots, como `discord_infotec...`), conferindo a lista que o `conferir` mostrou.
 3. Apague `origem.json` e `destino.json` do PC e revogue a chave de origem em *Contas de serviço*.
