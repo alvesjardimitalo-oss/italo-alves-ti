@@ -2,6 +2,7 @@
 // mesmo Firestore do projeto high-os, em ti/base/{os, orcamentos, clientes, leads, rastreio}.
 const crypto = require('crypto');
 const store = require('./store');
+const { pixPayload } = require('./pix');
 
 const col = (nome) => store.getDb().collection('ti').doc('base').collection(nome);
 
@@ -46,6 +47,20 @@ async function orcamentosDaOS(osId) {
 async function orcamento(id) {
   const s = await col('orcamentos').doc(id).get();
   return s.exists ? { id: s.id, ...s.data() } : null;
+}
+
+// Pix do saldo do orçamento, com a chave cadastrada em Configurações do sistema (igual ao da página de acompanhamento).
+async function pixDoOrcamento(orc) {
+  const [pagos, cfg] = await Promise.all([
+    col('pagamentos').where('orcamentoId', '==', orc.id).get(),
+    col('meta').doc('config').get(),
+  ]);
+  const pago = pagos.docs.reduce((s, d) => s + (Number(d.data().valor) || 0), 0);
+  const saldo = Math.max(0, Math.round(((Number(orc.total) || 0) - pago) * 100) / 100);
+  const c = cfg.data() || {};
+  if (!saldo || !c.pixChave) return null;
+  const nome = c.pixNome || 'ITALO ALVES';
+  return { saldo, nome, codigo: pixPayload({ chave: c.pixChave, nome, cidade: c.pixCidade || 'FREI INOCENCIO', valor: saldo, txid: `ORC${orc.numero}` }) };
 }
 
 // Aprova/recusa um orçamento pelo Discord, com as mesmas regras do sistema:
@@ -100,5 +115,5 @@ async function osAbertas() {
 
 module.exports = {
   col, normalizarCodigo, ultimos8, idRastreio, rastreio, osPorCodigo, osPorId, orcamentosDaOS, orcamento,
-  decidirOrcamento, leadsDesde, marcarLead, osAbertas, ehDaLoja, STATUS_OS_ABERTO,
+  pixDoOrcamento, decidirOrcamento, leadsDesde, marcarLead, osAbertas, ehDaLoja, STATUS_OS_ABERTO,
 };

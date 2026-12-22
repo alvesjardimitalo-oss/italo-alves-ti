@@ -22,6 +22,7 @@ import * as G from "./graficos.js";
 import * as V from "./visual.js";
 import * as S from "./sets.js";
 import * as CV from "./conversa.js";
+import { instalarMidia } from "./midia.js";
 import { criarRevezamento, LIDER_EXPIRA, BATIDA_PRINCIPAL, BATIDA_RESERVA, SINAL_RESERVA } from "./revezamento.js";
 
 const TOKEN = process.env.DISCORD_TOKEN || "";
@@ -1269,7 +1270,7 @@ async function lembretesDeParcela(h) {
   if (h.hora < 9 || h.hora >= 20 || estado.lembretesDia === h.data) return;
   estado.lembretesDia = h.data;
   estado.lembretes = estado.lembretes || {};
-  let n = 0;
+  let n = 0, chavePix = null; // a chave é lida do painel só se houver lembrete para mandar
   for (const [userId, set] of Object.entries(estado.sets || {})) {
     if (estado.semLembrete?.[userId]) continue;
     const k = C.chaveTel(set.tel);
@@ -1282,10 +1283,14 @@ async function lembretesDeParcela(h) {
       if (estado.lembretes[chave]) continue;
       const user = await client.users.fetch(userId).catch(() => null);
       if (!user) continue;
+      chavePix ??= await db.obter("meta", "config").then((c) => c || {}).catch((e) => { log("chave Pix não lida: " + e.message); return {}; });
+      const pix = C.pixDaParcela(chavePix, g, h.ym);
       const ok = await user.send(V.decorar({ embeds: [new EmbedBuilder().setColor(AMARELO).setTitle(`💳 Lembrete do consórcio ${g.codigo}`)
-        .setDescription(`Oi, ${C.primeiroNome(m.nome)}! 💝 Sua parcela de **${C.rotuloMes(h.ym, true)}** (**${C.brl(g.valorParcela)}**) vence **${C.dataBR(venc)}**.\n\nJá pagou? Envie o comprovante num 🎫 ticket em *Consórcio* no servidor da Karen.`)
+        .setDescription(`Oi, ${C.primeiroNome(m.nome)}! 💝 Sua parcela de **${C.rotuloMes(h.ym, true)}** (**${C.brl(g.valorParcela)}**) vence **${C.dataBR(venc)}**.${pix ? `\n\n💠 **Pague com Pix:** copie o código da próxima mensagem e cole no app do banco, em *Pix copia e cola*. O valor já vai certo.${chavePix.sacolasPixNome ? ` Confira se aparece **${chavePix.sacolasPixNome}**.` : ""}` : ""}\n\nJá pagou? Envie o comprovante num 🎫 ticket em *Consórcio* no servidor da Karen.`)
         .setFooter({ text: "Lembrete automático" })],
         components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("lem:off").setLabel("Não quero lembretes").setStyle(ButtonStyle.Secondary))] })).then(() => true).catch(() => false);
+      // O código vai sozinho: no celular é só segurar na mensagem e copiar.
+      if (ok && pix) await user.send({ content: pix }).catch((e) => log("Pix não enviado: " + e.message));
       estado.lembretes[chave] = ok ? "enviado" : "dm-fechada"; n += ok ? 1 : 0;
     }
   }
@@ -2484,6 +2489,11 @@ client.once(Events.ClientReady, async () => {
       } catch (e) { log("ordem das categorias: " + e.message); }
     }
   }
+  // Sem esperar: o Discord pode demorar entre um envio e outro.
+  instalarMidia(client.guilds.cache.get(GUILD_ID), estado.midia).then((r) => {
+    if (r.feitos.length !== (estado.midia || []).length) { estado.midia = r.feitos; salvar(); }
+    if (r.novos.length || r.erros.length || r.semVaga.length) log(`figurinhas e sons: ${r.novos.length} novos · sem vaga: ${r.semVaga.join(", ") || "nenhum"} ${r.erros.join(" · ")}`);
+  }).catch((e) => log("figurinhas e sons: " + e.message));
   if (estado.canais?.boasvindas) await garantirConvite().catch((e) => log("convite: " + e.message));
   await garantirWebhookMonitor().catch((e) => log("webhook do monitor: " + e.message));
   for (const t of Object.values(estado.tickets || {})) if (t.callId) { if (guild.channels.cache.get(t.callId)) agendarLimpezaCall(t.callId); else t.callId = ""; }

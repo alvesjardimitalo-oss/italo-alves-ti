@@ -250,6 +250,16 @@ async function enviarOrcamento(i, osId) {
   return i.editReply({ content: `✅ ${orc ? 'Enviado' : 'Avisos ligados'} (${os.codigo}).`, embeds: [], components: [] });
 }
 
+// O código vai sozinho na 2ª mensagem: no celular é só segurar nela e copiar.
+async function enviarPix(enviar, orc, frase) {
+  const pix = await S.pixDoOrcamento(orc);
+  if (!pix) return false;
+  await enviar({ embeds: [embed(C.cores.ok).setTitle(`💠 Pix do orçamento #${orc.numero} · ${dinheiro(pix.saldo)}`)
+    .setDescription(`${frase}\n\nCopie o código da mensagem abaixo e cole no app do seu banco, em **Pix copia e cola**. Confira se aparece **${pix.nome}** antes de pagar.\nDepois mande o comprovante no ticket ou no WhatsApp ${C.whatsappTexto}: a baixa é feita pela equipe.`)] });
+  await enviar({ content: pix.codigo });
+  return true;
+}
+
 async function decidir(i, acao, orcId) {
   const orc = await S.orcamento(orcId);
   if (!orc) return responder(i, '❌ Orçamento não encontrado.');
@@ -280,6 +290,10 @@ async function decidir(i, acao, orcId) {
       ? '✅ **Orçamento aprovado!** Já avisamos a equipe e o serviço vai começar. Você recebe os próximos avisos por aqui. 🛠️'
       : '❌ Orçamento recusado. A equipe vai entrar em contato para combinar a retirada do equipamento.',
   });
+  if (decisao === 'Aprovado') {
+    await enviarPix((m) => i.followUp(m), { ...r.orc, id: orcId }, 'Se quiser adiantar o pagamento, use este Pix com o valor certo.')
+      .catch((e) => log(`Pix do orçamento #${orc.numero} não enviado: ${e.message}`));
+  }
   if (r.novoStatusOs && orc.osId && cacheVinculos.has(orc.osId)) {
     cacheVinculos.get(orc.osId).ultimoStatus = r.novoStatusOs;
     await vinculos().doc(orc.osId).set({ ultimoStatus: r.novoStatusOs }, { merge: true });
@@ -321,6 +335,12 @@ async function avisarMudanca(client, os, v) {
 
   const u = await client.users.fetch(v.userId).catch(() => null);
   let chegou = u ? await u.send(payload).then(() => true).catch(() => false) : false;
+  if (chegou && os.status === 'Pronto para retirada' && (v.confirmado || v.ticketId)) {
+    for (const o of (await S.orcamentosDaOS(os.id).catch(() => [])).filter((x) => x.status === 'Aprovado')) {
+      await enviarPix((m) => u.send(m), o, 'Seu equipamento está pronto! Se preferir, já pode pagar por aqui.')
+        .catch((e) => log(`Pix do orçamento #${o.numero} não enviado: ${e.message}`));
+    }
+  }
   // Se a OS está ligada a um ticket ainda aberto, avisa lá também
   if (v.ticketId) {
     const t = await store.tickets.get(v.ticketId).catch(() => null);
@@ -377,5 +397,5 @@ async function interacao(i) {
 }
 
 module.exports = {
-  interacao, consultar, modalConsulta, cmdOrcamento, iniciarAvisos, pararAvisos, embedOrcamento,
+  interacao, consultar, modalConsulta, cmdOrcamento, iniciarAvisos, pararAvisos, embedOrcamento, decidir, avisarMudanca,
 };
