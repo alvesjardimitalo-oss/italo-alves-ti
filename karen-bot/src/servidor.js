@@ -5,36 +5,40 @@ import { ChannelType, PermissionFlagsBits as P } from "discord.js";
 export const CARGOS = [
   { chave: "dona", nome: "👑 Karen", cor: 0xab4c78, hoist: true },
   { chave: "admin", nome: "🛠️ Admin", cor: 0x612746, hoist: true },
+  { chave: "atendente", nome: "💼 Atendente", cor: 0x3d8f8a, hoist: true },
+  { chave: "financeiro", nome: "💰 Financeiro", cor: 0x3f7d4e, hoist: true },
   { chave: "consorciada", nome: "💳 Consorciada", cor: 0xd4a72c, hoist: false },
   { chave: "cliente", nome: "🌸 Cliente", cor: 0xf3a6c4, hoist: false },
 ];
 
+// Karen e Admin veem tudo. `quem`: quais outros cargos da equipe veem o canal (sem `quem` = Atendente e Financeiro).
+export const EQUIPE_TODA = ["atendente", "financeiro"];
 // tipo: texto | forum | anuncio. area: equipe (só Karen/Admin) | clientes (oculta até abrir).
 export const ESTRUTURA = [
   { categoria: "📊 PAINEL", area: "equipe", canais: [
-    { chave: "hoje", nome: "🌸・hoje", topico: "Painel ao vivo do dia: vendas, meta do mês, crediário, consórcio, entregas e aniversários. Atualiza sozinho." },
-    { chave: "resumo", nome: "📋・resumo-do-dia", topico: "Todo dia às 8h: parcelas do mês, atrasos, renovações e pedidos da loja." },
+    { chave: "hoje", quem: ["financeiro"], nome: "🌸・hoje", topico: "Painel ao vivo do dia: vendas, meta do mês, crediário, consórcio, entregas e aniversários. Atualiza sozinho." },
+    { chave: "resumo", quem: ["financeiro"], nome: "📋・resumo-do-dia", topico: "Todo dia às 8h: parcelas do mês, atrasos, renovações e pedidos da loja." },
     { chave: "alertas", nome: "🔔・alertas", topico: "Avisos na hora: pedidos da loja, renovações, reservas e erros do bot." },
   ] },
   { categoria: "🛍️ REVENDI", area: "equipe", canais: [
-    { chave: "rvVendas", nome: "💰・vendas", topico: "Cada venda lançada no Revendi: cliente, itens, valor, lucro e entrega, com agradecimento pronto no WhatsApp." },
-    { chave: "crediario", nome: "💳・crediario", topico: "Todo dia às 9h: parcelas do crediário que vencem hoje e as atrasadas, com cobrança pronta no WhatsApp." },
+    { chave: "rvVendas", quem: ["financeiro"], nome: "💰・vendas", topico: "Cada venda lançada no Revendi: cliente, itens, valor, lucro e entrega, com agradecimento pronto no WhatsApp." },
+    { chave: "crediario", quem: ["financeiro"], nome: "💳・crediario", topico: "Todo dia às 9h: parcelas do crediário que vencem hoje e as atrasadas, com cobrança pronta no WhatsApp." },
     { chave: "rvEntregas", nome: "🚚・entregas", topico: "Painel sempre atualizado com as vendas ainda não entregues no Revendi e há quantos dias esperam." },
     { chave: "rvEstoque", nome: "📦・estoque", topico: "Painel do estoque: vencendo nos próximos 60 dias, esgotados que vendem e produtos parados." },
     { chave: "rvAniversarios", nome: "🎂・aniversarios", topico: "Aniversariantes do dia (8h) e da semana (segunda), com parabéns pronto no WhatsApp." },
     { chave: "rvReativar", nome: "💌・clientes-sumidas", topico: "Toda segunda: clientes sem comprar há mais de 60 dias, com mensagem pronta para chamar de volta." },
-    { chave: "rvDesempenho", nome: "📈・desempenho", topico: "Toda segunda: a semana em números (vendas, lucro, ticket, campeões). No dia 1: o mês." },
+    { chave: "rvDesempenho", quem: ["financeiro"], nome: "📈・desempenho", topico: "Toda segunda: a semana em números (vendas, lucro, ticket, campeões). No dia 1: o mês." },
   ] },
   { categoria: "🤝 CONSÓRCIO", area: "equipe", canais: [
-    { chave: "grupos", nome: "📁・grupos", tipo: "forum", topico: "Um tópico por grupo, sempre atualizado com membros, parcelas e atrasos. Configure os grupos no painel." },
-    { chave: "comprovantes", nome: "🧾・comprovantes", topico: "Cole aqui o print do Pix: o bot pergunta de quem é e já dá baixa na parcela." },
-    { chave: "cobrancas", nome: "📲・cobrancas", topico: "Lembrete 2 dias antes do vencimento e cobranças no dia seguinte, com WhatsApp pronto e baixa." },
-    { chave: "pagamentos", nome: "✅・pagamentos", topico: "Registro de cada parcela marcada como paga (pelo painel ou pelo bot)." },
-    { chave: "resgates", nome: "🎁・resgates", topico: "Resgates de prêmio registrados." },
+    { chave: "grupos", quem: ["financeiro"], nome: "📁・grupos", tipo: "forum", topico: "Um tópico por grupo, sempre atualizado com membros, parcelas e atrasos. Configure os grupos no painel." },
+    { chave: "comprovantes", quem: ["financeiro"], nome: "🧾・comprovantes", topico: "Cole aqui o print do Pix: o bot pergunta de quem é e já dá baixa na parcela." },
+    { chave: "cobrancas", quem: ["financeiro"], nome: "📲・cobrancas", topico: "Lembrete 2 dias antes do vencimento e cobranças no dia seguinte, com WhatsApp pronto e baixa." },
+    { chave: "pagamentos", quem: ["financeiro"], nome: "✅・pagamentos", topico: "Registro de cada parcela marcada como paga (pelo painel ou pelo bot)." },
+    { chave: "resgates", quem: ["financeiro"], nome: "🎁・resgates", topico: "Resgates de prêmio registrados." },
   ] },
   { categoria: "📥 FORMULÁRIOS DO SITE", area: "equipe", canais: [
-    { chave: "renovacoes", nome: "🔁・renovacoes", topico: "Respostas do formulário de renovação (nota, críticas, sugestões e se renova)." },
-    { chave: "reservas", nome: "📝・banco-de-reserva", topico: "Quem quer entrar no próximo grupo, pelo site." },
+    { chave: "renovacoes", quem: ["financeiro"], nome: "🔁・renovacoes", topico: "Respostas do formulário de renovação (nota, críticas, sugestões e se renova)." },
+    { chave: "reservas", quem: ["financeiro"], nome: "📝・banco-de-reserva", topico: "Quem quer entrar no próximo grupo, pelo site." },
   ] },
   { categoria: "🛍️ LOJA DO SITE", area: "equipe", canais: [
     { chave: "pedidos", nome: "🛒・pedidos-da-loja", topico: "Pedidos feitos no carrinho da loja (Pix). Confirme o Pix no painel." },
@@ -42,8 +46,8 @@ export const ESTRUTURA = [
     { chave: "roleta", nome: "🎡・roleta", topico: "Cupons ganhos na roleta da Black Friday." },
   ] },
   { categoria: "🗂️ ADMIN", area: "equipe", canais: [
-    { chave: "comandos", nome: "🎛️・central", topico: "Central com botões (respostas só para você). Mensagens digitadas aqui somem em 1 minuto." },
-    { chave: "logs", nome: "🧾・logs-do-bot", topico: "O que o bot fez e eventuais erros." },
+    { chave: "comandos", quem: ["financeiro"], nome: "🎛️・central", topico: "Central com botões (respostas só para você). Mensagens digitadas aqui somem em 1 minuto." },
+    { chave: "logs", quem: [], nome: "🧾・logs-do-bot", topico: "O que o bot fez e eventuais erros." },
   ] },
   // acesso (área das clientes): publico = qualquer pessoa que entrar vê (só lê); clientes = Cliente e Consorciada leem;
   // conversa = Cliente e Consorciada escrevem; consorciadas = só Consorciada; voz = call que Cliente e Consorciada entram e falam.
@@ -79,7 +83,7 @@ const CONVERSA_CLIENTE = [...LEITURA_CLIENTE, P.SendMessages, P.AttachFiles, P.E
 const VOZ_CLIENTE = [P.ViewChannel, P.Connect, P.Speak, P.Stream, P.UseVAD, P.SendMessages, P.ReadMessageHistory];
 const VOZ_EQUIPE = [P.Connect, P.Speak, P.Stream, P.UseVAD, P.MuteMembers, P.MoveMembers, P.DeafenMembers, P.PrioritySpeaker];
 
-/** Cargos criados à mão que também são equipe (Equipe, Vendas, Vendedora, Suporte, Atendente, Staff, Colaboradora…). */
+/** Cargos criados à mão que contam como Atendente (Equipe, Vendas, Vendedora, Suporte, Staff, Colaboradora…): nunca veem o financeiro. */
 export const RE_EQUIPE = /equipe|vend|suporte|atend|staff|colab|moder|gerent/i;
 export function cargosEquipeExtras(guild, cargos = {}) {
   const nossos = new Set(Object.values(cargos).filter(Boolean).map((r) => r.id || r));
@@ -92,8 +96,10 @@ export function permissoes(guild, area, cargos, clientesAbertos, canal = null) {
     { id: guild.members.me.id, allow: [...EQUIPE, ...VOZ_EQUIPE, P.ManageChannels, P.ManageRoles] },
     { id: cargos.dona.id, allow: [...EQUIPE, ...VOZ_EQUIPE] },
     { id: cargos.admin.id, allow: [...EQUIPE, ...VOZ_EQUIPE] },
-    ...cargosEquipeExtras(guild, cargos).map((r) => ({ id: r.id, allow: [...EQUIPE, ...VOZ_EQUIPE] })),
   ];
+  const quem = canal?.quem || EQUIPE_TODA;
+  for (const k of quem) if (cargos[k]) lista.push({ id: cargos[k].id, allow: [...EQUIPE, ...VOZ_EQUIPE] });
+  if (quem.includes("atendente")) for (const r of cargosEquipeExtras(guild, cargos)) lista.push({ id: r.id, allow: [...EQUIPE, ...VOZ_EQUIPE] });
   if (area !== "clientes" || !clientesAbertos) return lista;
   const acesso = canal?.acesso || "clientes";
   const ambos = (allow, deny = []) => { lista.push({ id: cargos.cliente.id, allow, deny }, { id: cargos.consorciada.id, allow, deny }); };
@@ -108,6 +114,47 @@ export function permissoes(guild, area, cargos, clientesAbertos, canal = null) {
 }
 const tipoDiscord = (c) => c.tipo === "voz" ? ChannelType.GuildVoice : c.tipo === "forum" ? ChannelType.GuildForum : ChannelType.GuildText;
 const opcoesCanal = (c, cat, perms) => ({ name: c.nome, type: tipoDiscord(c), parent: cat.id, ...(c.tipo === "voz" ? {} : { topic: c.topico }), permissionOverwrites: perms });
+
+/** Acesso da categoria: só quem vê TODOS os canais dela (canal criado à mão ali dentro não vaza para os outros). */
+const doBloco = (bloco) => bloco.area === "equipe" ? { quem: EQUIPE_TODA.filter((k) => bloco.canais.every((c) => (c.quem || EQUIPE_TODA).includes(k))) } : null;
+
+/** Cria os cargos da equipe que faltam (versões novas). Devolve os ids novos. */
+export async function completarCargos(guild, estado, log = () => {}) {
+  await guild.roles.fetch();
+  const novos = {};
+  for (const c of CARGOS.filter((x) => EQUIPE_TODA.includes(x.chave))) {
+    if (guild.roles.cache.get(estado.cargos?.[c.chave])) continue;
+    const r = guild.roles.cache.find((x) => x.name === c.nome) ||
+      await guild.roles.create({ name: c.nome, colors: { primaryColor: c.cor }, hoist: c.hoist, mentionable: false, reason: "Cargo da equipe" });
+    novos[c.chave] = r.id; log("cargo da equipe: " + c.nome);
+  }
+  return novos;
+}
+/** Aplica o acesso de cada cargo aos canais da equipe e aos tickets abertos. Mantém liberações dadas à mão a
+ *  pessoas ou a cargos que não são da equipe. Devolve quantos canais falharam. */
+export async function aplicarAcessosEquipe(guild, estado, tickets = [], log = () => {}) {
+  await guild.channels.fetch();
+  const cargos = Object.fromEntries(Object.entries(estado.cargos || {}).map(([k, id]) => [k, guild.roles.cache.get(id)]));
+  if (!cargos.dona || !cargos.admin) throw new Error("cargos não encontrados");
+  const nossos = new Set([guild.roles.everyone.id, guild.members.me.id, ...Object.values(cargos).filter(Boolean).map((r) => r.id), ...cargosEquipeExtras(guild, cargos).map((r) => r.id)]);
+  const alvos = new Map();
+  for (const bloco of ESTRUTURA.filter((b) => b.area === "equipe")) {
+    for (const c of bloco.canais) {
+      const ch = guild.channels.cache.get(estado.canais?.[c.chave]);
+      if (!ch) continue;
+      if (ch.parent && ch.parent.name === bloco.categoria) alvos.set(ch.parent, doBloco(bloco));
+      alvos.set(ch, c);
+    }
+  }
+  for (const id of tickets) { const ch = guild.channels.cache.get(id); if (ch) alvos.set(ch, null); }
+  let falhas = 0;
+  for (const [ch, c] of alvos) {
+    const manuais = [...ch.permissionOverwrites.cache.values()].filter((o) => !nossos.has(o.id)).map((o) => ({ id: o.id, type: o.type, allow: o.allow, deny: o.deny }));
+    try { await ch.permissionOverwrites.set([...permissoes(guild, "equipe", cargos, false, c), ...manuais]); }
+    catch (e) { falhas++; log(`acesso de ${ch.name}: ${e.message}`); }
+  }
+  return falhas;
+}
 
 /** Apaga canais e cargos antigos e cria a estrutura. Devolve { canais: {chave: id}, cargos: {chave: id}, preservados: [] }. */
 export async function montarServidor(guild, log = () => {}) {
@@ -144,7 +191,7 @@ export async function montarServidor(guild, log = () => {}) {
   // 4) Categorias e canais.
   const ids = {};
   for (const bloco of ESTRUTURA) {
-    const cat = await guild.channels.create({ name: bloco.categoria, type: ChannelType.GuildCategory, permissionOverwrites: permissoes(guild, bloco.area, cargos, false) });
+    const cat = await guild.channels.create({ name: bloco.categoria, type: ChannelType.GuildCategory, permissionOverwrites: permissoes(guild, bloco.area, cargos, false, doBloco(bloco)) });
     for (const c of bloco.canais) {
       const tipo = tipoDiscord(c);
       const opcoes = opcoesCanal(c, cat, permissoes(guild, bloco.area, cargos, false, c));
@@ -203,7 +250,7 @@ export async function completarCanais(guild, estado, log = () => {}) {
       }
       const irmao = bloco.canais.map((x) => guild.channels.cache.get(estado.canais?.[x.chave])).find(Boolean);
       let cat = irmao?.parent || guild.channels.cache.find((x) => x.type === ChannelType.GuildCategory && x.name === bloco.categoria);
-      if (!cat) cat = await guild.channels.create({ name: bloco.categoria, type: ChannelType.GuildCategory, permissionOverwrites: permissoes(guild, bloco.area, cargos, estado.clientesAbertos) });
+      if (!cat) cat = await guild.channels.create({ name: bloco.categoria, type: ChannelType.GuildCategory, permissionOverwrites: permissoes(guild, bloco.area, cargos, estado.clientesAbertos, doBloco(bloco)) });
       try {
         const canal = await guild.channels.create(opcoesCanal(c, cat, permissoes(guild, bloco.area, cargos, bloco.area === "clientes" && estado.clientesAbertos, c)));
         novos[c.chave] = canal.id;
