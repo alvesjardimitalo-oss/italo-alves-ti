@@ -12,8 +12,9 @@ const calls = require('./calls');
 const {
   embed, ehEquipe, slug, responder, linkWhats, unix, log, sleep,
 } = require('./util');
-const { gerarTranscricao, zipar } = require('./transcricao');
+const { gerarTranscricao, empacotar } = require('./transcricao');
 const rotinas = require('./rotinas');
+const S = require('./sistema');
 
 const servico = (id) => C.servicos.find((s) => s.id === id);
 const linkCanal = (gId, cId) => `https://discord.com/channels/${gId}/${cId}`;
@@ -220,6 +221,7 @@ function linhaEstrelas(ticketId) {
     .setCustomId(`tk:nota:${ticketId}:${n}`).setStyle(n >= 4 ? ButtonStyle.Success : ButtonStyle.Secondary).setLabel('⭐'.repeat(n))));
 }
 
+/** Fecha o ticket. Sem a cópia guardada em 📁 logs, o canal NÃO é apagado. */
 async function fecharTicket(guild, canal, porUser, motivo = 'Atendimento finalizado') {
   if (fechando.has(canal.id)) return;
   fechando.add(canal.id);
@@ -229,51 +231,82 @@ async function fecharTicket(guild, canal, porUser, motivo = 'Atendimento finaliz
     if (!t || t.status !== 'aberto') return;
     await store.tickets.set(canal.id, { status: 'fechando' });
 
+    let copia; let partes;
+    const resumo = () => {
+      const duracaoMin = Math.round((Date.now() - t.criadoEm) / 60000);
+      const e = embed(C.cores.principal)
+        .setTitle(`📁 Ticket #${t.numero} fechado`)
+        .addFields(
+          { name: 'Serviço', value: t.servicoNome || '—', inline: true },
+          { name: 'Cliente', value: `<@${t.autorId}>`, inline: true },
+          { name: 'Responsável', value: t.responsavelId ? `<@${t.responsavelId}>` : '—', inline: true },
+          { name: 'Fechado por', value: porUser ? `<@${porUser.id}>` : 'Sistema', inline: true },
+          { name: 'Duração', value: duracaoMin >= 60 ? `${Math.floor(duracaoMin / 60)}h ${duracaoMin % 60}min` : `${duracaoMin} min`, inline: true },
+          { name: 'Motivo', value: motivo.slice(0, 1024), inline: true },
+        );
+      if (copia.faltaram.length) e.addFields({ name: '⚠️ Anexos que não consegui guardar', value: copia.faltaram.join('\n').slice(0, 1024) });
+      return e;
+    };
+    const mandar = async (destino, primeira) => {
+      for (const [n, p] of partes.entries()) await destino.send({ ...(n ? {} : primeira), files: [new AttachmentBuilder(p.dados, { name: p.nome })] });
+    };
+    try {
+      copia = await gerarTranscricao(canal, t);
+      partes = empacotar(t.numero, copia);
+      const logs = guild.channels.cache.get(cfg.ids.logs);
+      if (!logs) throw new Error('canal de logs não encontrado (rode /setup)');
+      await mandar(logs, { embeds: [resumo()] });
+    } catch (e) {
+      log(`Ticket #${t.numero}: não fechei porque a cópia falhou —`, e.message);
+      await store.tickets.set(canal.id, { status: 'aberto' });
+      await canal.send({ embeds: [embed(C.cores.alerta).setDescription('⚠️ Não consegui guardar a cópia desta conversa, então **o ticket continua aberto** e nada foi apagado. Tente fechar de novo em alguns minutos.')] }).catch(() => {});
+      return;
+    }
+
+    await store.tickets.set(canal.id, {
+      status: 'fechado', fechadoEm: Date.now(), fechadoPorId: porUser?.id || null, motivo, callId: null, apagarCanal: true,
+    });
+    log(`Ticket #${t.numero} fechado (${motivo})`);
     await canal.send({ embeds: [embed(C.cores.erro).setDescription(`🔒 Ticket fechado por ${porUser ? `<@${porUser.id}>` : 'sistema'} — ${motivo}.\nEste canal será apagado em 10 segundos.`)] }).catch(() => {});
-
-    const html = await gerarTranscricao(canal, t).catch((e) => { log('Erro na transcrição:', e.message); return null; });
-    const zip = html ? zipar(`ticket-${t.numero}.html`, html) : null;
-    const arquivo = () => (zip ? [new AttachmentBuilder(zip, { name: `ticket-${t.numero}.zip` })] : []);
-
-    const duracaoMin = Math.round((Date.now() - t.criadoEm) / 60000);
-    const resumo = embed(C.cores.principal)
-      .setTitle(`📁 Ticket #${t.numero} fechado`)
-      .addFields(
-        { name: 'Serviço', value: t.servicoNome || '—', inline: true },
-        { name: 'Cliente', value: `<@${t.autorId}>`, inline: true },
-        { name: 'Responsável', value: t.responsavelId ? `<@${t.responsavelId}>` : '—', inline: true },
-        { name: 'Fechado por', value: porUser ? `<@${porUser.id}>` : 'Sistema', inline: true },
-        { name: 'Duração', value: duracaoMin >= 60 ? `${Math.floor(duracaoMin / 60)}h ${duracaoMin % 60}min` : `${duracaoMin} min`, inline: true },
-        { name: 'Motivo', value: motivo.slice(0, 1024), inline: true },
-      );
-    await guild.channels.cache.get(cfg.ids.logs)?.send({ embeds: [resumo], files: arquivo() }).catch(() => {});
+    if (t.callId) guild.channels.cache.get(t.callId)?.delete().catch(() => {});
 
     // Privado do cliente: cópia + avaliação
     try {
       const u = await guild.client.users.fetch(t.autorId);
-      if (html) {
-        await u.send({
-          content: `📄 **Cópia da conversa do ticket #${t.numero}** — baixe, abra o .zip e dê dois cliques no arquivo de dentro para ver a conversa no navegador, com as fotos.`,
-          files: arquivo(),
-        });
-      }
+      await mandar(u, { content: `📄 **Cópia da conversa do ticket #${t.numero}** — baixe, extraia o .zip${partes.length > 1 ? ' (todos na mesma pasta)' : ''} e dê dois cliques no arquivo **ticket-${t.numero}** para ver a conversa no navegador, com as fotos.` });
       await u.send({
         embeds: [embed(C.cores.escura)
           .setTitle(`Obrigado por falar com a ${C.marca}! 💙`)
-          .setDescription(`Seu ticket **#${t.numero}** (${t.servicoNome}) foi fechado.\n\n**Como foi o atendimento?** Toque nas estrelas 👇`)],
+          .setDescription(`Seu ticket **#${t.numero}** (${t.servicoNome}) foi fechado.\n\n**Como foi o atendimento?** Toque nas estrelas 👇\n*A nota e o comentário aparecem no canal ⭐ avaliações, sem o seu nome.*`)],
         components: [linhaEstrelas(canal.id)],
       });
     } catch { /* cliente com privado fechado */ }
 
-    if (t.callId) guild.channels.cache.get(t.callId)?.delete().catch(() => {});
-    await store.tickets.set(canal.id, {
-      status: 'fechado', fechadoEm: Date.now(), fechadoPorId: porUser?.id || null, motivo, callId: null,
-    });
-    log(`Ticket #${t.numero} fechado (${motivo})`);
     await sleep(10_000);
-    await canal.delete('Ticket fechado').catch(() => {});
+    await apagarCanal(canal);
   } finally {
     fechando.delete(canal.id);
+  }
+}
+
+async function apagarCanal(canal) {
+  await canal.delete('Ticket fechado');
+  await store.tickets.set(canal.id, { apagarCanal: false });
+}
+
+// O PC desligou no meio de um fechamento: termina o que ficou pela metade.
+async function retomarFechamentos(guild) {
+  for (const t of await store.tickets.com('status', 'fechando')) {
+    if (fechando.has(t.id)) continue;
+    await store.tickets.set(t.id, { status: 'aberto' });
+    const canal = guild.channels.cache.get(t.id);
+    if (canal) await fecharTicket(guild, canal, null, 'Fechamento retomado');
+  }
+  for (const t of await store.tickets.com('apagarCanal', true)) {
+    if (fechando.has(t.id)) continue;
+    const canal = guild.channels.cache.get(t.id);
+    if (canal) await apagarCanal(canal).catch((e) => log(`Canal do ticket #${t.numero}:`, e.message));
+    else await store.tickets.set(t.id, { apagarCanal: false });
   }
 }
 
@@ -282,7 +315,7 @@ async function pedirComentario(i, ticketId, nota) {
   if (ja) return i.reply({ content: 'Você já avaliou esse atendimento. Obrigado! 💙' });
   const m = new ModalBuilder().setCustomId(`tk:coment:${ticketId}:${nota}`).setTitle(`Sua nota: ${'⭐'.repeat(nota)}`);
   m.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder()
-    .setCustomId('comentario').setLabel('Quer deixar um comentário? (opcional)')
+    .setCustomId('comentario').setLabel('Comentário (aparece em ⭐ avaliações)')
     .setStyle(TextInputStyle.Paragraph).setRequired(false).setMaxLength(500)
     .setPlaceholder('O que achou do atendimento?')));
   if (nota >= 4) {
@@ -321,7 +354,7 @@ async function salvarAvaliacao(i, ctx, ticketId, nota) {
   const cfg = await store.getConfig();
   guild?.channels.cache.get(cfg.ids.avaliacoes)?.send({
     embeds: [embed(nota >= 4 ? C.cores.ok : nota === 3 ? C.cores.alerta : C.cores.erro)
-      .setAuthor({ name: i.user.username, iconURL: i.user.displayAvatarURL() })
+      .setAuthor({ name: nomeSite || 'Cliente' })
       .setTitle(`${'⭐'.repeat(nota)}${'☆'.repeat(5 - nota)}`)
       .setDescription(comentario ? `“${comentario}”` : '*Sem comentário*')
       .addFields(
@@ -333,27 +366,39 @@ async function salvarAvaliacao(i, ctx, ticketId, nota) {
 
 // ---------- Inatividade (roda a cada 30 min no PC ativo) ----------
 async function verificarInatividade(guild) {
-  const lista = await store.tickets.abertos();
+  await retomarFechamentos(guild);
+  const cfg = await store.getConfig();
   const agora = Date.now();
-  for (const t of lista) {
+  for (const t of await store.tickets.abertos()) {
     const canal = guild.channels.cache.get(t.id);
     if (!canal) { await store.tickets.set(t.id, { status: 'fechado', motivo: 'Canal apagado manualmente', fechadoEm: agora }); continue; }
     const ultimo = canal.lastMessageId ? SnowflakeUtil.timestampFrom(canal.lastMessageId) : t.criadoEm;
+    const avisado = Boolean(t.avisoId && canal.lastMessageId === t.avisoId);
+    if (agora - ultimo <= (avisado ? C.fechamentoAutoHoras : C.inatividadeHoras) * 3600_000) continue;
 
-    if (t.avisoId && canal.lastMessageId === t.avisoId) {
-      if (agora - ultimo > C.fechamentoAutoHoras * 3600_000) {
-        await fecharTicket(guild, canal, null, 'Fechado por inatividade');
-      }
+    // Equipamento ainda na bancada (ex.: esperando peça): o ticket fica aberto.
+    if (t.osId && S.STATUS_OS_ABERTO.includes((await S.osPorId(t.osId))?.status)) continue;
+    // Quem falou por último foi o cliente: a resposta é nossa. Cobra a equipe em vez de fechar.
+    const humana = (await canal.messages.fetch({ limit: 50 })).find((m) => !m.author.bot);
+    const daEquipe = Math.max(t.ultimaEquipeEm || 0, humana && humana.author.id !== t.autorId ? humana.createdTimestamp : 0);
+    if (!daEquipe || (humana?.author.id === t.autorId && humana.createdTimestamp > daEquipe)) {
+      if (agora - (t.cobradoEquipeEm || 0) < 24 * 3600_000) continue;
+      await store.tickets.set(t.id, { cobradoEquipeEm: agora });
+      await guild.channels.cache.get(cfg.ids.fila)?.send({
+        content: `<@&${cfg.ids.cargoEquipe}>`,
+        embeds: [embed(C.cores.erro).setDescription(`⏰ O ticket ${canal} (#${t.numero}) está há mais de ${C.inatividadeHoras}h **esperando resposta da equipe**.`)],
+        allowedMentions: { roles: [cfg.ids.cargoEquipe] },
+      }).catch(() => {});
       continue;
     }
-    if (agora - ultimo > C.inatividadeHoras * 3600_000) {
-      const m = await canal.send({
-        content: `<@${t.autorId}>`,
-        embeds: [embed(C.cores.alerta).setDescription(`⏰ Este ticket está sem mensagens há mais de ${C.inatividadeHoras}h.\nAinda precisa de ajuda? É só responder aqui. Se não houver resposta em ${C.fechamentoAutoHoras}h, ele será fechado automaticamente.`)],
-        allowedMentions: { users: [t.autorId] },
-      }).catch(() => null);
-      if (m) await store.tickets.set(t.id, { avisoId: m.id });
-    }
+
+    if (avisado) { await fecharTicket(guild, canal, null, 'Fechado por inatividade'); continue; }
+    const m = await canal.send({
+      content: `<@${t.autorId}>`,
+      embeds: [embed(C.cores.alerta).setDescription(`⏰ Este ticket está sem mensagens há mais de ${C.inatividadeHoras}h.\nAinda precisa de ajuda? É só responder aqui. Se não houver resposta em ${C.fechamentoAutoHoras}h, ele será fechado automaticamente.`)],
+      allowedMentions: { users: [t.autorId] },
+    }).catch(() => null);
+    if (m) await store.tickets.set(t.id, { avisoId: m.id });
   }
 }
 

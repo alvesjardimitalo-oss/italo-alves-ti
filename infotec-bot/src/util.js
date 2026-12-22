@@ -36,10 +36,25 @@ function escapeHtml(s) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Desiste de esperar depois de `ms` (a chamada pode terminar depois; quem chamou não usa mais o resultado). */
+function comPrazo(promessa, ms) {
+  let t;
+  return Promise.race([
+    promessa,
+    new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`sem resposta em ${ms / 1000} s`)), ms); }),
+  ]).finally(() => clearTimeout(t));
+}
 const unix = (ms = Date.now()) => Math.floor(ms / 1000);
 
 function linkWhats(texto) {
   return `https://wa.me/${C.whatsapp}?text=${encodeURIComponent(texto)}`;
+}
+
+/** Link para falar com o cliente no WhatsApp dele; null se o número não serve. */
+function zapCliente(numero, texto) {
+  const n = String(numero || '').replace(/\D/g, '');
+  if (n.length < 10) return null;
+  return `https://wa.me/${n.length > 11 && n.startsWith('55') ? n : `55${n}`}?text=${encodeURIComponent(texto)}`;
 }
 
 async function responder(i, payload) {
@@ -57,4 +72,4 @@ function formatarValor(v) {
   return String(v).slice(0, 300);
 }
 
-module.exports = { log, embed, ehEquipe, slug, escapeHtml, sleep, unix, linkWhats, responder, formatarValor, INSTANCIA };
+module.exports = { log, embed, ehEquipe, slug, escapeHtml, sleep, unix, linkWhats, zapCliente, comPrazo, responder, formatarValor, INSTANCIA };

@@ -33,14 +33,42 @@ function conteudo(txt) {
     .replace(/\n/g, '<br>');
 }
 
+const MAX_ARQUIVO = 9 * 1024 * 1024; // o Discord aceita até 10 MB por arquivo do bot
+const ehFoto = (nome) => /\.(png|jpe?g|gif|webp)$/i.test(nome || '');
+
+// Baixa as fotos e arquivos: o link do Discord expira e some junto com o canal.
+async function baixarAnexos(msgs) {
+  const salvos = new Map(); const faltaram = [];
+  const lista = msgs.flatMap((m) => [...m.attachments.values()]);
+  let n = 0;
+  const um = async (a) => {
+    const nome = `anexos/${String(++n).padStart(3, '0')}-${String(a.name || 'arquivo').replace(/[^\w.-]+/g, '_').slice(-60)}`;
+    if (a.size > MAX_ARQUIVO) { faltaram.push(`${a.name} (grande demais)`); return; }
+    for (let tentativa = 0; tentativa < 2; tentativa++) {
+      try {
+        const r = await fetch(a.url, { signal: AbortSignal.timeout(30_000) });
+        if (!r.ok) throw new Error(String(r.status));
+        salvos.set(a.id, { nome, dados: Buffer.from(await r.arrayBuffer()) });
+        return;
+      } catch { /* tenta de novo */ }
+    }
+    faltaram.push(a.name || 'arquivo');
+  };
+  for (let i = 0; i < lista.length; i += 4) await Promise.all(lista.slice(i, i + 4).map(um));
+  return { salvos, faltaram };
+}
+
+/** Devolve { html, anexos: [{ nome, dados }], faltaram: [nomes] }. */
 async function gerarTranscricao(canal, ticket) {
   guildAtual = canal.guild;
   const msgs = (await buscarTodas(canal)).filter((m) => !m.system);
+  const { salvos, faltaram } = await baixarAnexos(msgs);
+  const link = (a) => e(salvos.get(a.id)?.nome || a.url);
   const linhas = msgs.map((m) => {
     const anexos = [...m.attachments.values()].map((a) => (
-      /\.(png|jpe?g|gif|webp)$/i.test(a.name || '')
-        ? `<a href="${e(a.url)}" target="_blank"><img src="${e(a.url)}" alt="${e(a.name)}"></a>`
-        : `<a class="anexo" href="${e(a.url)}" target="_blank">📎 ${e(a.name)}</a>`
+      ehFoto(a.name)
+        ? `<a href="${link(a)}" target="_blank"><img src="${link(a)}" alt="${e(a.name)}"></a>`
+        : `<a class="anexo" href="${link(a)}" target="_blank">📎 ${e(a.name)}</a>`
     )).join('');
     const embeds = m.embeds.map((em) => `
       <div class="embed">
@@ -61,7 +89,7 @@ async function gerarTranscricao(canal, ticket) {
       </div>`;
   }).join('');
 
-  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">
+  const html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ticket #${e(ticket.numero)} — ${e(C.marca)}</title>
 <style>
@@ -88,9 +116,8 @@ footer{text-align:center;color:#475569;font-size:12px;padding:24px}
 <main>${linhas}</main>
 <footer>${e(C.marca)} • ${e(C.site)} • WhatsApp ${e(C.whatsappTexto)}</footer>
 </body></html>`;
+  return { html, anexos: [...salvos.values()], faltaram };
 }
-
-module.exports = { gerarTranscricao };
 
 // ---------- ZIP simples (sem bibliotecas) ----------
 // O Discord abre .html como texto na conversa; dentro de um .zip ele
@@ -108,35 +135,40 @@ function crc32(buf) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function zipar(nome, conteudo) {
-  const dados = Buffer.from(conteudo, 'utf8');
-  const comp = zlib.deflateRawSync(dados);
-  const nomeBuf = Buffer.from(nome, 'utf8');
-  const crc = crc32(dados);
+/** arquivos: [{ nome, dados: Buffer }] */
+function zipar(arquivos) {
   const d = new Date();
   const hora = (d.getHours() << 11) | (d.getMinutes() << 5) | Math.floor(d.getSeconds() / 2);
   const data = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
-
-  const local = Buffer.alloc(30);
-  local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6);
-  local.writeUInt16LE(8, 8); local.writeUInt16LE(hora, 10); local.writeUInt16LE(data, 12);
-  local.writeUInt32LE(crc, 14); local.writeUInt32LE(comp.length, 18); local.writeUInt32LE(dados.length, 22);
-  local.writeUInt16LE(nomeBuf.length, 26); local.writeUInt16LE(0, 28);
-
-  const central = Buffer.alloc(46);
-  central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6);
-  central.writeUInt16LE(0x0800, 8); central.writeUInt16LE(8, 10); central.writeUInt16LE(hora, 12);
-  central.writeUInt16LE(data, 14); central.writeUInt32LE(crc, 16); central.writeUInt32LE(comp.length, 20);
-  central.writeUInt32LE(dados.length, 24); central.writeUInt16LE(nomeBuf.length, 28);
-  central.writeUInt32LE(0, 42);
-
-  const inicioCentral = local.length + nomeBuf.length + comp.length;
-  const tamCentral = central.length + nomeBuf.length;
+  const corpo = []; const indice = []; let pos = 0;
+  for (const { nome, dados } of arquivos) {
+    const nomeBuf = Buffer.from(nome, 'utf8');
+    const comp = zlib.deflateRawSync(dados);
+    const comum = Buffer.alloc(26); // igual no cabeçalho local e no índice
+    comum.writeUInt16LE(20, 0); comum.writeUInt16LE(0x0800, 2); comum.writeUInt16LE(8, 4);
+    comum.writeUInt16LE(hora, 6); comum.writeUInt16LE(data, 8); comum.writeUInt32LE(crc32(dados), 10);
+    comum.writeUInt32LE(comp.length, 14); comum.writeUInt32LE(dados.length, 18); comum.writeUInt16LE(nomeBuf.length, 22);
+    corpo.push(Buffer.from([0x50, 0x4b, 3, 4]), comum, nomeBuf, comp);
+    const fimIndice = Buffer.alloc(14); fimIndice.writeUInt32LE(pos, 10);
+    indice.push(Buffer.from([0x50, 0x4b, 1, 2, 20, 0]), comum, fimIndice, nomeBuf);
+    pos += 30 + nomeBuf.length + comp.length;
+  }
+  const ind = Buffer.concat(indice);
   const fim = Buffer.alloc(22);
-  fim.writeUInt32LE(0x06054b50, 0); fim.writeUInt16LE(1, 8); fim.writeUInt16LE(1, 10);
-  fim.writeUInt32LE(tamCentral, 12); fim.writeUInt32LE(inicioCentral, 16);
-
-  return Buffer.concat([local, nomeBuf, comp, central, nomeBuf, fim]);
+  fim.writeUInt32LE(0x06054b50, 0); fim.writeUInt16LE(arquivos.length, 8); fim.writeUInt16LE(arquivos.length, 10);
+  fim.writeUInt32LE(ind.length, 12); fim.writeUInt32LE(pos, 16);
+  return Buffer.concat([...corpo, ind, fim]);
 }
 
-module.exports.zipar = zipar;
+/** Conversa + anexos em um ou mais .zip que cabem no Discord. */
+function empacotar(numero, { html, anexos }) {
+  const partes = [[{ nome: `ticket-${numero}.html`, dados: Buffer.from(html, 'utf8') }]];
+  let tam = 0;
+  for (const a of anexos) {
+    if (tam + a.dados.length > MAX_ARQUIVO - 512 * 1024 && partes.at(-1).length) { partes.push([]); tam = 0; }
+    partes.at(-1).push(a); tam += a.dados.length;
+  }
+  return partes.map((p, i) => ({ nome: `ticket-${numero}${i ? `-parte${i + 1}` : ''}.zip`, dados: zipar(p) }));
+}
+
+module.exports = { gerarTranscricao, zipar, empacotar };

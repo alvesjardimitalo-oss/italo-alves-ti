@@ -30,13 +30,18 @@ def avisar(webhook, texto):
         print('webhook falhou:', e)
 
 
+def ultimo_ti(d):
+    # Versão nova grava vistoEm; a antiga só tinha expiraEm (30 s à frente).
+    return d['vistoEm'] / 1000 if d.get('vistoEm') else (d.get('expiraEm') or 0) / 1000 - 30
+
+
 lider_ti = obter(sessao, base, 'discord_infotec/lider') or {}
 lider_k = obter(sessao, base, 'ti/base/botKaren/lider') or {}
 mon_ti = obter(sessao, base, 'discord_infotec/monitor') or {}
 mon_k = obter(sessao, base, 'ti/base/botKaren/monitor') or {}
 
 bots = [
-    ('infotec', 'Bot da Ítalo InfoTec', (lider_ti.get('expiraEm') or 0) / 1000 - 30, lider_ti.get('nome') or lider_ti.get('host'), mon_ti.get('webhook')),
+    ('infotec', 'Bot da Ítalo InfoTec', ultimo_ti(lider_ti), lider_ti.get('nome') or lider_ti.get('host'), mon_ti.get('webhook')),
     ('karen', 'Bot da Karen', iso_para_seg(lider_k.get('vistoEm')), lider_k.get('dono'), mon_k.get('webhook')),
 ]
 estado = obter(sessao, base, 'discord_infotec/monitorEstado') or {}

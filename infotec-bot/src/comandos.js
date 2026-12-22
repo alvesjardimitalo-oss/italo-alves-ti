@@ -16,7 +16,8 @@ const {
 const definicoes = [
   new SlashCommandBuilder().setName('setup').setDescription('Monta/atualiza todo o servidor da Ítalo InfoTec')
     .setDefaultMemberPermissions(P.Administrator),
-  new SlashCommandBuilder().setName('status').setDescription('Mostra qual PC está rodando o bot e o estado do sistema'),
+  new SlashCommandBuilder().setName('status').setDescription('Mostra qual PC está rodando o bot e o estado do sistema')
+    .setDefaultMemberPermissions(P.ManageMessages),
   new SlashCommandBuilder().setName('os').setDescription('Consultar uma ordem de serviço e receber avisos dela')
     .addStringOption((o) => o.setName('codigo').setDescription('Código da OS (ex: OS000123)').setRequired(true))
     .addStringOption((o) => o.setName('telefone').setDescription('Telefone cadastrado, com DDD').setRequired(true)),
@@ -57,14 +58,12 @@ const fmtTempo = (ms) => {
 async function cmdStatus(i, ctx) {
   await i.deferReply({ flags: MessageFlags.Ephemeral });
   const sit = await ctx.failover.situacao();
-  const agora = Date.now();
   const linhas = sit.instancias
     .sort((a, b) => (a.prioridade || 9) - (b.prioridade || 9))
     .map((x) => {
-      const vivo = agora - (x.ultimoSinal || 0) < 25_000;
-      const icone = !vivo ? '🔴' : x.id === sit.lider?.holder ? '🟢' : '🟡';
-      const papel = !vivo ? 'offline' : x.id === sit.lider?.holder ? 'ATIVO' : 'reserva pronta';
-      return `${icone} **${x.nome}** (${x.host}) — ${papel}${x.prioridade === 1 ? ' • principal' : ''}${vivo ? '' : x.ultimoSinal ? ` • último sinal <t:${unix(x.ultimoSinal)}:R>` : ''}`;
+      const icone = x.ativo ? '🟢' : x.vivo ? '🟡' : '🔴';
+      const papel = x.ativo ? 'ATIVO' : x.vivo ? 'reserva pronta' : 'offline';
+      return `${icone} **${x.nome}** (${x.host}) — ${papel}${x.prioridade === 1 ? ' • principal' : ''}${x.vivo ? '' : x.ultimoSinal ? ` • último sinal <t:${unix(x.ultimoSinal)}:R>` : ''}`;
     });
   const abertos = await store.tickets.contar('aberto').catch(() => '?');
   return i.editReply({
@@ -179,7 +178,7 @@ async function cmdResposta(i) {
     .replace(/\{numero\}/g, t ? `#${t.numero}` : '')
     .replace(/\{whatsapp\}/g, C.whatsappTexto)
     .replace(/\{site\}/g, C.site);
-  if (t?.status === 'aberto') rotinas.marcarRespondido(i.channelId);
+  if (t?.status === 'aberto') { rotinas.marcarRespondido(i.channelId); await store.tickets.set(i.channelId, { ultimaEquipeEm: Date.now() }); }
   if (t?.status === 'aberto' && !t.primeiraRespostaEm && t.autorId !== i.user.id) {
     await store.tickets.set(i.channelId, { primeiraRespostaEm: Date.now(), primeiraRespostaPor: i.user.id });
   }
@@ -189,7 +188,12 @@ async function cmdResposta(i) {
   });
 }
 
+// A permissão padrão pode ser afrouxada no Discord; quem decide é sempre o cargo.
+const SO_EQUIPE = new Set(['status', 'orcamento', 'resposta', 'relatorio', 'fila', 'estatisticas', 'anunciar', 'ticket']);
+
 async function executar(i, ctx) {
+  if (SO_EQUIPE.has(i.commandName) && !ehEquipe(i.member, await store.getConfig())) return responder(i, '❌ Só a equipe.');
+  if (i.commandName === 'setup' && !i.member?.permissions?.has?.(P.Administrator)) return responder(i, '❌ Só administradores.');
   switch (i.commandName) {
     case 'setup': {
       await i.deferReply({ flags: MessageFlags.Ephemeral });

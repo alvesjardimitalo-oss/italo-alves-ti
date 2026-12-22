@@ -2,18 +2,22 @@
 // Como os dois PCs leem e gravam no mesmo lugar, quando um cai o outro
 // continua com os mesmos tickets, contadores e IDs de canais.
 const path = require('path');
-const admin = require('firebase-admin');
+const fs = require('fs');
+const { initializeApp, cert } = require('firebase-admin/app');
+const { getFirestore } = require('firebase-admin/firestore');
+const { log } = require('./util');
 
 const RAIZ = 'discord_infotec';
 let db = null;
 let cacheCfg = null;
 
 function iniciar() {
-  const arq = path.resolve(process.env.FIREBASE_CHAVE || './firebase-chave.json');
-  // eslint-disable-next-line import/no-dynamic-require, global-require
-  const cred = require(arq);
-  admin.initializeApp({ credential: admin.credential.cert(cred) });
-  db = admin.firestore();
+  if (process.env.FIRESTORE_EMULATOR_HOST) initializeApp({ projectId: 'demo-teste' }); // testes
+  else {
+    const arq = path.resolve(__dirname, '..', process.env.FIREBASE_CHAVE || 'firebase-chave.json');
+    initializeApp({ credential: cert(JSON.parse(fs.readFileSync(arq, 'utf8').replace(/^\uFEFF/, ''))) });
+  }
+  db = getFirestore();
   return db;
 }
 
@@ -34,6 +38,19 @@ async function getConfig(forcar = false) {
 async function salvarConfig(cfg) {
   await docCfg().set(cfg, { merge: true });
   cacheCfg = cfg;
+}
+
+/** Escuta uma consulta e religa sozinha se a conexão cair (o onSnapshot para de vez depois de um erro). */
+function escutar(consulta, aoMudar, nome) {
+  let parar = null; let timer = null; let fim = false;
+  const ligar = () => {
+    parar = consulta().onSnapshot(aoMudar, (e) => {
+      log(`${nome}: a escuta caiu (${e.message}); religando em 30 s.`);
+      if (!fim) timer = setTimeout(ligar, 30_000);
+    });
+  };
+  ligar();
+  return () => { fim = true; clearTimeout(timer); parar?.(); };
 }
 
 async function proximoNumero() {
@@ -62,6 +79,10 @@ const tickets = {
     const q = await col('tickets').where('status', '==', 'aberto').get();
     return q.docs.map((d) => ({ id: d.id, ...d.data() }));
   },
+  async com(campo, valor) {
+    const q = await col('tickets').where(campo, '==', valor).get();
+    return q.docs.map((d) => ({ id: d.id, ...d.data() }));
+  },
   async porCall(callId) {
     const q = await col('tickets').where('callId', '==', callId).limit(1).get();
     return q.empty ? null : { id: q.docs[0].id, ...q.docs[0].data() };
@@ -88,4 +109,4 @@ const avaliacoes = {
   },
 };
 
-module.exports = { iniciar, getDb, col, getConfig, salvarConfig, proximoNumero, tickets, avaliacoes, RAIZ };
+module.exports = { iniciar, getDb, col, getConfig, salvarConfig, escutar, proximoNumero, tickets, avaliacoes, RAIZ };

@@ -13,7 +13,7 @@ const {
 } = require('./util');
 
 const fila = new Map(); // userId -> { desde, msgId, timer, lembreteId }
-const LEMBRETE_MS = 30_000;       // repete o aviso a cada 30 s enquanto o cliente espera
+const LEMBRETE_MS = C.avisoEsperaSegundos * 1000; // repete o aviso enquanto o cliente espera
 const LEMBRETE_MAX = 60 * 60_000; // até 1 hora
 
 // Equipe + liderança: cargo Equipe Técnica e cargos com Administrador (menos o do próprio bot)
@@ -40,6 +40,14 @@ function iniciarLembretes(guild, member, cfg) {
     }).catch(() => null);
     e.lembreteId = m?.id || null;
   }, LEMBRETE_MS);
+}
+/** Este PC deixou de ser o principal: nenhum aviso pode continuar saindo daqui. */
+function parar() {
+  for (const e of fila.values()) clearInterval(e.timer);
+  fila.clear();
+  timersLimpeza.forEach(clearTimeout);
+  timersLimpeza.clear();
+  callsTemp.clear();
 }
 function pararLembretes(userId, guild, cfg) {
   const e = fila.get(userId);
@@ -83,9 +91,10 @@ function botoesPuxar(guild, cfg, userId) {
 
 async function entrarFila(guild, member, cfg) {
   if (fila.has(member.id)) return;
-  const pos = fila.size + 1;
+  const ent = { desde: Date.now(), msgId: null };
+  fila.set(member.id, ent); // antes de qualquer espera: se ele sair no meio, sairFila() encontra
+  const pos = fila.size;
   const canalFila = guild.channels.cache.get(cfg.ids.fila);
-  const eq = cfg.ids.cargoEquipe;
 
   const abertos = await store.tickets.abertosDe(member.id).catch(() => []);
   const e = embed(C.cores.alerta)
@@ -105,7 +114,11 @@ async function entrarFila(guild, member, cfg) {
     components: [botoesPuxar(guild, cfg, member.id)],
     allowedMentions: { roles: cargos },
   }).catch(() => null);
-  fila.set(member.id, { desde: Date.now(), msgId: msg?.id || null });
+  if (fila.get(member.id) !== ent) { // saiu enquanto o aviso era montado
+    await msg?.edit({ content: '', embeds: [embed(C.cores.erro).setDescription(`🚪 ${member} **entrou e saiu** da fila.`)], components: [] }).catch(() => {});
+    return;
+  }
+  ent.msgId = msg?.id || null;
   iniciarLembretes(guild, member, cfg);
 
   // Mensagem no chat da própria call (some depois de 1 min)
@@ -232,5 +245,5 @@ async function interacao(i) {
 }
 
 module.exports = {
-  voiceUpdate, interacao, sincronizar, registrarCallTemp, agendarLimpeza, listaFila,
+  voiceUpdate, interacao, sincronizar, parar, registrarCallTemp, agendarLimpeza, listaFila,
 };

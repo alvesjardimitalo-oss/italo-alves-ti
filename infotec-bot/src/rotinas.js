@@ -68,7 +68,7 @@ async function gerarRelatorio(guild, { forcar = false } = {}) {
   const cfg = await store.getConfig(true);
   const semana = chaveSemana(agora);
   if (!forcar) {
-    if (agora.getDay() !== 1 || agora.getHours() < 8) return false; // segunda, 8h
+    if (agora.getHours() < 8) return false; // segunda às 8h ou, se o bot estava desligado, no primeiro dia da semana em que ligar
     if (cfg.relatorioSemana === semana) return false;
   }
   const desde = Date.now() - 7 * DIA;
@@ -116,9 +116,10 @@ async function gerarRelatorio(guild, { forcar = false } = {}) {
 async function verificarPreventiva(client, guild) {
   const cfg = await store.getConfig();
   const limite = Date.now() - 180 * DIA;
-  const q = await store.col('tickets').where('status', '==', 'fechado').get();
+  // Só a janela dos últimos 60 dias que completaram 6 meses, para não reler todos os tickets a cada 6 h
+  const q = await store.col('tickets').where('fechadoEm', '>=', limite - 60 * DIA).where('fechadoEm', '<=', limite).get();
   const candidatos = q.docs.map((d) => ({ id: d.id, ...d.data() }))
-    .filter((t) => t.servicoId === 'manutencao' && t.fechadoEm && t.fechadoEm <= limite && !t.preventivaEnviada);
+    .filter((t) => t.status === 'fechado' && t.servicoId === 'manutencao' && !t.preventivaEnviada);
   for (const t of candidatos) {
     await store.tickets.set(t.id, { preventivaEnviada: Date.now() });
     const ref = store.col('preventiva').doc(t.autorId);
@@ -152,9 +153,9 @@ function iniciar(client, guild) {
   timers.push(setInterval(seguro(() => verificarSLA(guild), 'Cobrança'), 5 * MIN));
   timers.push(setInterval(seguro(() => gerarRelatorio(guild), 'Relatório'), 15 * MIN));
   timers.push(setInterval(seguro(() => verificarPreventiva(client, guild), 'Preventiva'), 6 * 60 * MIN));
-  setTimeout(seguro(() => verificarSLA(guild), 'Cobrança'), 30_000);
-  setTimeout(seguro(() => gerarRelatorio(guild), 'Relatório'), 60_000);
-  setTimeout(seguro(() => verificarPreventiva(client, guild), 'Preventiva'), 2 * MIN);
+  timers.push(setTimeout(seguro(() => verificarSLA(guild), 'Cobrança'), 30_000));
+  timers.push(setTimeout(seguro(() => gerarRelatorio(guild), 'Relatório'), 60_000));
+  timers.push(setTimeout(seguro(() => verificarPreventiva(client, guild), 'Preventiva'), 2 * MIN));
   return timers;
 }
 

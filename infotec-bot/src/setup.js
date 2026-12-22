@@ -84,10 +84,22 @@ async function garantirCargo(guild, cfg, key, def, permissoes = []) {
   let r = cfg.ids[key] && guild.roles.cache.get(cfg.ids[key]);
   if (!r) r = guild.roles.cache.find((x) => x.name === def.nome);
   if (!r) {
-    r = await guild.roles.create({ name: def.nome, color: def.cor, hoist: true, mentionable: true, permissions: permissoes, reason: 'Setup Ítalo InfoTec' });
+    r = await guild.roles.create({ name: def.nome, color: def.cor, hoist: true, mentionable: false, permissions: permissoes, reason: 'Setup Ítalo InfoTec' });
   }
   cfg.ids[key] = r.id;
   return r;
+}
+
+// Uma vez por servidor: só o bot (Administrador) marca os cargos; antes, qualquer cliente podia chamar toda a equipe.
+async function ajustarCargos(guild) {
+  const cfg = await store.getConfig();
+  if (cfg.cargosAjustados || !guild.members.me?.permissions.has(P.MentionEveryone)) return;
+  await guild.roles.fetch();
+  for (const k of ['cargoEquipe', 'cargoCliente', 'cargoNovidades']) {
+    const r = guild.roles.cache.get(cfg.ids[k]);
+    if (r?.mentionable) await r.setMentionable(false, 'Só o bot marca este cargo');
+  }
+  await store.salvarConfig({ ...cfg, cargosAjustados: true });
 }
 
 async function garantirCanal(guild, cfg, def, parentId, overwrites) {
@@ -165,4 +177,4 @@ async function montarServidor(guild) {
   return relatorio;
 }
 
-module.exports = { montarServidor };
+module.exports = { montarServidor, ajustarCargos };

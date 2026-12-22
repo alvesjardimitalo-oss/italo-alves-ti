@@ -6,18 +6,15 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } = require('
 const C = require('./config');
 const store = require('./store');
 const S = require('./sistema');
-const { embed, log, ehEquipe, responder } = require('./util');
+const {
+  embed, log, ehEquipe, responder, zapCliente, unix,
+} = require('./util');
 
 let cancelar = null;
 const avisados = () => store.col('leads_avisados');
-const JANELA_INICIAL = 24 * 3600_000; // na primeira vez, só avisa pedidos das últimas 24h
+const JANELA = 24 * 3600_000; // mais velho que isso ao ligar: vai na lista de atrasados, não um por um
 
-function zap(numero, nome) {
-  const n = String(numero || '').replace(/\D/g, '');
-  if (n.length < 10) return null;
-  const txt = `Olá${nome ? `, ${String(nome).split(' ')[0]}` : ''}! Aqui é da ${C.marca}, recebi seu pedido pelo site. 😊`;
-  return `https://wa.me/${n.startsWith('55') ? n : `55${n}`}?text=${encodeURIComponent(txt)}`;
-}
+const zap = (numero, nome) => zapCliente(numero, `Olá${nome ? `, ${String(nome).split(' ')[0]}` : ''}! Aqui é da ${C.marca}, recebi seu pedido pelo site. 😊`);
 
 function cartao(l, status) {
   const e = embed(status === 'Novo' ? C.cores.roxo : C.cores.ok)
@@ -56,33 +53,70 @@ async function avisar(guild, l) {
     return true;
   }).catch(() => false);
   if (!ok) return;
+  try {
+    const cfg = await store.getConfig();
+    const canal = guild.channels.cache.get(cfg.ids.pedidosSite);
+    if (!canal) throw new Error('canal de pedidos não encontrado (rode /setup)');
+    await canal.send({
+      content: `<@&${cfg.ids.cargoEquipe}> chegou pedido pelo site!`,
+      embeds: [cartao(l, 'Novo')],
+      components: [botoes(l, 'Novo')],
+      allowedMentions: { roles: [cfg.ids.cargoEquipe] },
+    });
+    log(`Pedido do site avisado: ${l.id}`);
+  } catch (e) {
+    await avisados().doc(l.id).delete().catch(() => {}); // não chegou: avisa na próxima vez que ligar
+    throw e;
+  }
+}
+
+const limpo = (s) => String(s || '').replace(/[[\]()*_`<>|~\n]/g, ' ').trim().slice(0, 60);
+
+// Pedidos que chegaram com o bot desligado há mais de 24 h: uma lista só, em vez de um cartão para cada.
+async function avisarAtrasados(guild, lista) {
+  if (!lista.length) return;
+  const feitos = await store.getDb().getAll(...lista.map((l) => avisados().doc(l.id)));
+  const faltam = lista.filter((_, n) => !feitos[n].exists).sort((a, b) => b.criado - a.criado);
+  if (!faltam.length) return;
   const cfg = await store.getConfig();
   const canal = guild.channels.cache.get(cfg.ids.pedidosSite);
-  await canal?.send({
-    content: `<@&${cfg.ids.cargoEquipe}> chegou pedido pelo site!`,
-    embeds: [cartao(l, 'Novo')],
-    components: [botoes(l, 'Novo')],
-    allowedMentions: { roles: [cfg.ids.cargoEquipe] },
-  }).catch(() => {});
-  log(`Pedido do site avisado: ${l.nome}`);
+  if (!canal) throw new Error('canal de pedidos não encontrado (rode /setup)');
+  for (let i = 0; i < faltam.length; i += 10) {
+    const parte = faltam.slice(i, i + 10);
+    await canal.send({
+      content: i ? undefined : `<@&${cfg.ids.cargoEquipe}> estes pedidos chegaram com o bot desligado e continuam como **Novo** no sistema:`,
+      embeds: [embed(C.cores.erro)
+        .setTitle(`📥 Pedidos atrasados (${i + 1} a ${i + parte.length} de ${faltam.length})`)
+        .setDescription(parte.map((l) => {
+          const link = zapCliente(l.whatsapp, '');
+          return `• <t:${unix(l.criado)}:d> **${limpo(l.nome) || '—'}** ${limpo(l.cidade)}${link ? ` · [WhatsApp](${link})` : ''}`;
+        }).join('\n').slice(0, 4096))],
+      allowedMentions: { roles: [cfg.ids.cargoEquipe] },
+    });
+    const lote = store.getDb().batch();
+    parte.forEach((l) => lote.set(avisados().doc(l.id), { em: Date.now(), atrasado: true }));
+    await lote.commit();
+  }
+  log(`Pedidos do site atrasados avisados: ${faltam.length}`);
 }
 
 function iniciar(guild) {
   parar();
-  const inicio = Date.now();
   let primeira = true;
-  cancelar = S.col('leads').where('status', '==', 'Novo').onSnapshot((snap) => {
-    const eraPrimeira = primeira;
-    primeira = false;
-    snap.docChanges().forEach((m) => {
-      if (m.type !== 'added') return;
+  cancelar = store.escutar(() => S.col('leads').where('status', '==', 'Novo'), (snap) => {
+    const agora = Date.now();
+    const novos = snap.docChanges().filter((m) => m.type === 'added').map((m) => {
       const l = { id: m.doc.id, ...m.doc.data() };
-      if (S.ehDaLoja(l)) return;
-      const criado = l.criadoEm?.toMillis ? l.criadoEm.toMillis() : Date.parse(l.criadoEm || '') || inicio;
-      if (eraPrimeira && inicio - criado > JANELA_INICIAL) return; // não despeja pedidos antigos
-      avisar(guild, l).catch((e) => log('Erro pedido do site:', e.message));
-    });
-  }, (e) => log('Pedidos do site: erro no listener —', e.message));
+      return { ...l, criado: l.criadoEm?.toMillis ? l.criadoEm.toMillis() : Date.parse(l.criadoEm || '') || agora };
+    }).filter((l) => !S.ehDaLoja(l));
+    const velho = (l) => primeira && agora - l.criado > JANELA;
+    const atrasados = novos.filter(velho);
+    const recentes = novos.filter((l) => !velho(l));
+    primeira = false;
+    const erro = (e) => log('Pedidos do site:', e.message);
+    avisarAtrasados(guild, atrasados).catch(erro);
+    recentes.forEach((l) => avisar(guild, l).catch(erro));
+  }, 'Pedidos do site');
 }
 
 function parar() { if (cancelar) { cancelar(); cancelar = null; } }

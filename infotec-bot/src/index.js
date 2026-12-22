@@ -1,4 +1,7 @@
-require('dotenv').config({ override: true });
+const path = require('path');
+const http = require('http');
+
+require('dotenv').config({ path: path.join(__dirname, '..', '.env'), override: true, quiet: true });
 const store = require('./store');
 const Failover = require('./failover');
 const bot = require('./bot');
@@ -18,21 +21,45 @@ if (/^["']|["']$/.test(tk) || tk.split('.').length !== 3 || tk.length < 50) {
 }
 process.env.BOT_TOKEN = tk;
 
-const db = store.iniciar();
-const failover = new Failover(db, {
+const failover = new Failover(store.iniciar(), {
   nome: process.env.INSTANCIA_NOME,
   prioridade: process.env.PRIORIDADE,
-  aoAssumir: (anterior, fo) => bot.ligar(anterior, fo),
-  aoLiberar: (motivo) => bot.desligar(motivo),
+  aoAssumir: bot.ligar,
+  aoLiberar: bot.desligar,
+  aoTravar: () => process.exit(3), // o executar.ps1 abre de novo
 });
 
-failover.iniciar().catch((e) => log('Erro ao iniciar failover:', e.message));
+// Painel local (só neste PC). A porta também é a trava: um segundo bot aberto neste PC não consegue usá-la e sai.
+const PORTA = Number(process.env.PORT) || 3110;
+const servidor = http.createServer((req, res) => {
+  const json = (codigo, o) => { res.writeHead(codigo, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(o)); };
+  if (req.method === 'GET' && req.url === '/health') {
+    return json(200, {
+      ok: true, app: 'infotec-bot', pc: failover.nome, papel: failover.lider ? 'principal' : 'reserva',
+      prioridade: failover.prioridade, discord: bot.pronto(), firebase: failover.ultimoErro || 'ok',
+    });
+  }
+  // O cabeçalho próprio impede que uma página aberta no navegador chame isto.
+  if (req.method === 'POST' && req.url === '/assumir' && req.headers['x-infotec-bot'] === '1') {
+    failover.forcar();
+    return json(200, { ok: true });
+  }
+  return json(404, { ok: false });
+});
+servidor.on('error', (e) => {
+  console.error(e.code === 'EADDRINUSE' ? `❌ O bot já está aberto neste PC (porta ${PORTA} em uso).` : `❌ Porta ${PORTA}: ${e.message}`);
+  process.exit(10);
+});
+servidor.listen(PORTA, '127.0.0.1', () => {
+  failover.iniciar().catch((e) => log('Erro ao iniciar o revezamento:', e.message));
+});
 
 let saindo = false;
 async function sair() {
   if (saindo) return;
   saindo = true;
   log('Encerrando — entregando o bot para o outro PC...');
+  setTimeout(() => process.exit(0), 8_000); // sem internet, não fica preso aqui
   await failover.encerrar();
   process.exit(0);
 }

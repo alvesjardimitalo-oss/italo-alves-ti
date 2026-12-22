@@ -32,6 +32,7 @@ module.exports = {
   limiteTicketsAbertos: 2,        // por cliente
   inatividadeHoras: 24,           // avisa o cliente depois disso sem mensagens
   fechamentoAutoHoras: 24,        // fecha se continuar sem resposta depois do aviso
+  avisoEsperaSegundos: 120,       // repete o aviso de cliente esperando na call
   callTicketVaziaSegundos: 90,    // apaga a call do ticket depois de vazia
 
   cargos: {
