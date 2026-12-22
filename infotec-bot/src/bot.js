@@ -13,6 +13,7 @@ const diagnostico = require('./diagnostico');
 const osmod = require('./os');
 const pedidosSite = require('./pedidosSite');
 const rotinas = require('./rotinas');
+const { instalarMidia } = require('./midia');
 const {
   embed, log, responder, unix, ehEquipe, comPrazo,
 } = require('./util');
@@ -139,6 +140,14 @@ async function preparar(c, guild, anterior, failover) {
   else if (anterior?.holder && anterior.holder !== failover.id) motivo = `⚠️ O **${anterior.nome || anterior.holder}** parou de responder — **${failover.nome}** assumiu automaticamente.`;
   else if (anterior?.cedidoPor && anterior.cedidoPor !== failover.id) motivo = `O outro PC foi desligado — **${failover.nome}** assumiu.`;
   await etapa('Status', () => postarStatus(guild, `🟢 **Online no ${failover.nome}** • <t:${unix()}:f>\n${motivo}`, C.cores.ok));
+  // Por último: o Discord pode fazer esperar entre um envio e outro.
+  await etapa('Figurinhas e sons', async () => {
+    const cfg = await store.getConfig();
+    const r = await instalarMidia(guild, cfg.midia);
+    if (client !== c) return;
+    if (r.novos.length || r.erros.length || r.semVaga.length) log(`Figurinhas e sons: ${r.novos.length} novos, sem vaga: ${r.semVaga.join(', ') || 'nenhum'}`, r.erros.join(' · '));
+    if (r.feitos.length !== (cfg.midia || []).length) await store.salvarConfig({ ...await store.getConfig(true), midia: r.feitos });
+  });
 }
 
 /** `rapido`: sai do Discord na hora, sem despedida (a chave está para vencer ou já é de outro PC). */

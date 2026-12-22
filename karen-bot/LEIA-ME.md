@@ -38,6 +38,7 @@ Os grupos (mensalidade, parcelas, prêmio, vagas, membros) são configurados no 
 | **🔊 Call do ticket** | Botão **Abrir call** dentro do ticket: cria uma call só da cliente com a equipe, que some sozinha quando fica vazia. |
 | **✅ Ticket aberto** | A cliente recebe a confirmação na tela e no privado ("em breve alguém da equipe responde"), com botão para ir ao ticket. |
 | **📄 Conversa em HTML** | Ao fechar, a conversa vai num `.zip` com o HTML (com fotos) para 🗂️ tickets-fechados **e para o privado da cliente**. Para o texto das mensagens aparecer: ligue **Message Content Intent** no Developer Portal (Bot) e ponha `LER_CONVERSAS=sim` no .env. |
+| **🎉 Figurinhas e sons** | 5 figurinhas e 8 sons para as calls, da pasta `midia/`, adicionados sozinhos uma vez. O que for apagado no Discord não volta |
 | **💌 Convite** | O bot cria um convite permanente para 👋 boas-vindas, publica em 💌 convide-amigas e liga o widget do servidor. A página **italoinfotec.com.br/karen/discord** pega o link sozinha. `/convite` mostra o link. |
 | **🌸 Pós-venda** | Uns 60 dias depois de uma compra, a cliente com set recebe por mensagem: "Já está acabando?", com o nome do produto e o botão da pronta-entrega (respeita o "Não quero lembretes"). |
 | **🚨 Bot fora do ar** | O bot cria um webhook em #alertas. A cada 15 min o GitHub confere se ele está vivo; se os dois PCs pararem, avisa em #alertas e por e-mail, e de novo quando voltar (precisa do secret `FIREBASE_SERVICE_ACCOUNT` no GitHub). |
