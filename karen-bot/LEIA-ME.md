@@ -41,7 +41,7 @@ Os grupos (mensalidade, parcelas, prêmio, vagas, membros) são configurados no 
 | **💌 Convite** | O bot cria um convite permanente para 👋 boas-vindas, publica em 💌 convide-amigas e liga o widget do servidor. A página **italoinfotec.com.br/karen/discord** pega o link sozinha. `/convite` mostra o link. |
 | **🌸 Pós-venda** | Uns 60 dias depois de uma compra, a cliente com set recebe por mensagem: "Já está acabando?", com o nome do produto e o botão da pronta-entrega (respeita o "Não quero lembretes"). |
 | **🚨 Bot fora do ar** | O bot cria um webhook em #alertas. A cada 15 min o GitHub confere se ele está vivo; se os dois PCs pararem, avisa em #alertas e por e-mail, e de novo quando voltar (precisa do secret `FIREBASE_SERVICE_ACCOUNT` no GitHub). |
-| **🔁 Troca rápida entre PCs** | A reserva assume em ~35 s (antes 3 min). Ponha `PRIORIDADE=1` no PC preferido (trabalho) e `PRIORIDADE=2` no outro (casa): quando o preferido volta, pega o bot de volta sozinho. **`/servidor trocar-pc`** passa o bot para o outro PC na hora (e ele fica lá até a próxima troca ou até aquele PC parar). |
+| **🔁 Troca rápida entre PCs** | A reserva assume em menos de 2 min. Ponha `PRIORIDADE=1` no PC preferido (trabalho) e `PRIORIDADE=2` no outro (casa): quando o preferido volta, pega o bot de volta sozinho. **`/servidor trocar-pc`** passa o bot para o outro PC em uns 30 s (e ele fica lá até a próxima troca ou até aquele PC parar). |
 
 ## Instalar (uma vez, ~10 minutos)
 
@@ -88,9 +88,10 @@ O estado do bot (canais, tópicos, vínculos) também fica salvo no Firebase (`t
 ## Dois PCs (principal e reserva)
 Pode instalar em mais de um PC (ex.: trabalho e casa) com o **mesmo token**. Só um fica ligado ao Discord por vez:
 o primeiro que liga vira o **principal**; o outro fica de **reserva** e assume sozinho se o principal ficar
-35 segundos sem sinal (desligou, dormiu, caiu a internet). Com `PRIORIDADE=1` no PC preferido e `PRIORIDADE=2`
+100 segundos sem sinal (desligou, dormiu, caiu a internet). Com `PRIORIDADE=1` no PC preferido e `PRIORIDADE=2`
 no outro, o preferido pega o bot de volta quando volta; `/servidor trocar-pc` troca na hora pelo Discord. O atalho **Status** mostra o papel de cada PC, e o painel mostra em qual PC o bot está.
-O controle fica em `ti/base/botKaren/lider` no Firebase.
+A hora usada é a do servidor do Firebase, então relógio errado no Windows não atrapalha. Se o Firebase falhar (cota, internet), o principal continua ligado e tenta de novo.
+**Atualize os dois PCs juntos:** com versões diferentes, um pode tomar o bot do outro. O controle fica em `ti/base/botKaren/lider` no Firebase.
 
 ## Com o PC desligado
 O site e o painel funcionam normal. Quando o PC liga, o bot posta o que chegou enquanto esteve desligado
@@ -126,9 +127,9 @@ WhatsApp (opcional): ganha o cargo **🌸 Cliente** (e **💳 Consorciada** se o
 `/minhas-parcelas`, e a equipe recebe aviso em #alertas (diz se ela já é cliente no Revendi). Clientes veem: ✨ novidades (lê),
 💬 fale-com-a-karen (escreve), 🎧 Atendimento (call) e, se consorciada, 💳 meu-consorcio. Todo o resto é só da equipe.
 **Set das clientes:** em #boas-vindas a pessoa toca **🌸 Entrar · pedir set** e informa nome e WhatsApp. Se o WhatsApp está
-no Revendi ou num grupo do consórcio, o set sai na hora: cargo **🌸 Cliente** e apelido **[CLIENTE] - Nome do Revendi**; se está
+no Revendi ou num grupo do consórcio, o pedido chega em #alertas com o nome encontrado; a equipe confirma que é ela mesma e toca **Aprovar** (saber o número não prova quem é). Aprovada, ganha o cargo **🌸 Cliente** e apelido **[CLIENTE] - Nome do Revendi**; se está
 num grupo em vigência, ganha o cargo do grupo (**💳 G3**, criado sozinho) e o apelido vira **[G3] - Nome** (dois grupos: [G1/G3]).
-Se não achar, vai para #alertas com **Aprovar**, **Corrigir WhatsApp e aprovar** ou **Recusar**. A cada 30 min o bot revisa:
+Se não achar, o pedido também vai para #alertas, com **Aprovar**, **Corrigir WhatsApp e aprovar** ou **Recusar**. A cada 30 min o bot revisa:
 grupo terminou → tira o cargo do grupo, apaga o cargo e o apelido volta a [CLIENTE]. Grupos vêm do painel do consórcio e das
 etiquetas "Consorcio G… a <mês> <ano>" do Revendi. `/servidor vincular` também faz o set.
 
