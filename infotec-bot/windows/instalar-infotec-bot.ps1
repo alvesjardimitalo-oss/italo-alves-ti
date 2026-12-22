@@ -128,10 +128,12 @@ if (-not (Completo)) {
     if ($daKaren -and (Ler-Chave $daKaren)) { [IO.File]::WriteAllText($Chave, $daKaren, $Utf8); Ok 'Chave do Firebase reaproveitada do bot da Karen (mesmo projeto).' }
     else { Falha "Falta a chave do Firebase. Copie o arquivo do outro PC para $Chave e rode o instalador de novo." }
   }
+  $servidor = Valor $deOnde 'GUILD_ID'
+  if (-not $servidor) { $servidor = Valor (Join-Path $App '.env.example') 'GUILD_ID' }
   $modelo = @(
     '# Preencha depois do sinal de = (sem espaços nem aspas). Depois: Ctrl+S e FECHE o Bloco de Notas.',
     ('BOT_TOKEN=' + (Valor $deOnde 'BOT_TOKEN')),
-    ('GUILD_ID=' + (Valor $deOnde 'GUILD_ID')),
+    ('GUILD_ID=' + $servidor),
     ('INSTANCIA_NOME=' + (Valor $deOnde 'INSTANCIA_NOME')),
     ('PRIORIDADE=' + (Valor $deOnde 'PRIORIDADE')),
     "FIREBASE_CHAVE=$Chave",

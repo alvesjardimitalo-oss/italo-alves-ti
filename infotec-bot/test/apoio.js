@@ -25,7 +25,7 @@ function banco(relogio = () => Date.now()) {
       async get() {
         await porta();
         const l = [...docs.keys()].filter((k) => k.startsWith(`${c}/`) && !k.slice(c.length + 1).includes('/')).map(snap)
-          .filter((s) => filtros.every(([f, op, v]) => (op === '==' ? s.data()[f] === v : op === 'in' ? v.includes(s.data()[f]) : op === '>=' ? s.data()[f] >= v : s.data()[f] <= v)));
+          .filter((s) => filtros.every(([f, op, v]) => (op === '==' ? s.data()[f] === v : op === 'in' ? v.includes(s.data()[f]) : op === '>=' ? s.data()[f] >= v : op === '>' ? s.data()[f] > v : s.data()[f] <= v)));
         return { docs: l, empty: !l.length };
       },
     });
@@ -58,6 +58,7 @@ function usarBanco(db) {
   });
   const cfg = { ids: { aguardando: 'ag', fila: 'fila', cargoEquipe: 'eq', logs: 'logs', pedidosSite: 'ps', catTickets: 'cat' }, mensagens: {} };
   store.getConfig = async () => cfg;
+  store.avaliacoes.todas = async () => [];
   store.salvarConfig = async (c) => Object.assign(cfg, c);
   return { store, cfg };
 }

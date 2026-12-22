@@ -2,10 +2,12 @@
 //  • Cobrança de resposta: ticket sem resposta da equipe em 15 min / 1 h
 //  • Relatório semanal: toda segunda às 8h no canal 📊・relatorios
 //  • Lembrete de preventiva: 6 meses depois de uma manutenção
+//  • Retirada, garantia e backup: lembretes.js
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const C = require('./config');
 const store = require('./store');
 const S = require('./sistema');
+const lembretes = require('./lembretes');
 const {
   embed, log, unix, linkWhats,
 } = require('./util');
@@ -153,6 +155,9 @@ function iniciar(client, guild) {
   timers.push(setInterval(seguro(() => verificarSLA(guild), 'Cobrança'), 5 * MIN));
   timers.push(setInterval(seguro(() => gerarRelatorio(guild), 'Relatório'), 15 * MIN));
   timers.push(setInterval(seguro(() => verificarPreventiva(client, guild), 'Preventiva'), 6 * 60 * MIN));
+  const diario = seguro(() => lembretes.diario(client, guild), 'Lembretes');
+  const backup = seguro(() => lembretes.backup(guild, chaveSemana()), 'Backup');
+  timers.push(setInterval(diario, 60 * MIN), setInterval(backup, 6 * 60 * MIN), setTimeout(diario, 3 * MIN), setTimeout(backup, 4 * MIN));
   timers.push(setTimeout(seguro(() => verificarSLA(guild), 'Cobrança'), 30_000));
   timers.push(setTimeout(seguro(() => gerarRelatorio(guild), 'Relatório'), 60_000));
   timers.push(setTimeout(seguro(() => verificarPreventiva(client, guild), 'Preventiva'), 2 * MIN));
