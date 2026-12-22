@@ -12,6 +12,23 @@ export const BASE = "ti/base";
 
 let cache = { token: "", expira: 0 };
 
+// ---------- Relógio do servidor ----------
+// Diferença entre o relógio do Google (cabeçalho Date das respostas) e o deste PC. Vale para os dois PCs.
+let diferenca = 0;
+export function acertarRelogio(cabecalhoDate, inicio, fim) {
+  const t = Date.parse(cabecalhoDate || "");
+  if (!Number.isNaN(t) && fim - inicio < 5000) diferenca = t + 500 - (inicio + fim) / 2; // Date vem sem milissegundos
+}
+/** Hora certa (ms), mesmo com o relógio do Windows errado. */
+export const agora = () => Date.now() + diferenca;
+const TEMPO_LIMITE = 30000; // sem resposta: desiste em vez de travar o bot
+async function buscar(url, opcoes = {}) {
+  const inicio = Date.now();
+  const r = await fetch(url, { signal: AbortSignal.timeout(TEMPO_LIMITE), ...opcoes });
+  acertarRelogio(r.headers.get("date"), inicio, Date.now());
+  return r;
+}
+
 function conta() {
   try {
     const j = JSON.parse(RAW);
@@ -20,22 +37,24 @@ function conta() {
 }
 export const firestoreConfigurado = () => Boolean(conta());
 
-async function token() {
+async function token(denovo = false) {
   if (cache.token && Date.now() < cache.expira - 60000) return cache.token;
   const sa = conta();
   if (!sa) throw new Error("FIREBASE_SERVICE_ACCOUNT_JSON ausente ou inválido no .env.");
-  const agora = Math.floor(Date.now() / 1000);
+  const seg = Math.floor(agora() / 1000), antes = diferenca;
   const b64 = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
   const semAssinatura = b64({ alg: "RS256", typ: "JWT" }) + "." + b64({
     iss: sa.client_email, scope: "https://www.googleapis.com/auth/datastore",
-    aud: "https://oauth2.googleapis.com/token", iat: agora, exp: agora + 3600,
+    aud: "https://oauth2.googleapis.com/token", iat: seg, exp: seg + 3600,
   });
   const s = createSign("RSA-SHA256"); s.update(semAssinatura); s.end();
   const assertion = semAssinatura + "." + s.sign(sa.private_key).toString("base64url");
-  const r = await fetch("https://oauth2.googleapis.com/token", {
+  const r = await buscar("https://oauth2.googleapis.com/token", {
     method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }),
   });
+  // Relógio do PC muito errado: o Google recusa a primeira vez, mas a resposta já traz a hora certa.
+  if (!r.ok && !denovo && Math.abs(diferenca - antes) > 30000) return token(true);
   if (!r.ok) throw new Error("Login no Firebase falhou: " + r.status + " " + (await r.text()));
   const d = await r.json();
   cache = { token: d.access_token, expira: Date.now() + Number(d.expires_in || 3600) * 1000 };
@@ -43,7 +62,7 @@ async function token() {
 }
 
 async function chamar(url, opcoes = {}) {
-  const r = await fetch(url, { ...opcoes, headers: { authorization: "Bearer " + (await token()), "content-type": "application/json", ...(opcoes.headers || {}) } });
+  const r = await buscar(url, { ...opcoes, headers: { authorization: "Bearer " + (await token()), "content-type": "application/json", ...(opcoes.headers || {}) } });
   if (r.status === 404 && (opcoes.method || "GET") === "GET") return null;
   if (!r.ok) {
     const erro = new Error("Firestore " + (opcoes.method || "GET") + " " + r.status + ": " + (await r.text()).slice(0, 300));
@@ -156,6 +175,6 @@ export async function criar(colecao, campos) {
 
 /** Apaga um documento (usado só para parcelas do crediário que sumiram do Revendi). */
 export async function remover(colecao, id) {
-  const r = await fetch(`${API}/${BASE}/${colecao}/${encodeURIComponent(id)}`, { method: "DELETE", headers: { authorization: "Bearer " + (await token()) } });
+  const r = await buscar(`${API}/${BASE}/${colecao}/${encodeURIComponent(id)}`, { method: "DELETE", headers: { authorization: "Bearer " + (await token()) } });
   if (!r.ok && r.status !== 404) throw new Error("Firestore DELETE " + r.status);
 }

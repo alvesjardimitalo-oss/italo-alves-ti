@@ -22,6 +22,7 @@ import * as G from "./graficos.js";
 import * as V from "./visual.js";
 import * as S from "./sets.js";
 import * as CV from "./conversa.js";
+import { criarRevezamento, LIDER_EXPIRA, BATIDA_PRINCIPAL, BATIDA_RESERVA, SINAL_RESERVA } from "./revezamento.js";
 
 const TOKEN = process.env.DISCORD_TOKEN || "";
 const GUILD_ID = process.env.DISCORD_GUILD_ID || "";
@@ -32,9 +33,7 @@ const COR = V.CORES.marca, VERDE = V.CORES.pago, VERMELHO = V.CORES.atraso, AZUL
 const EFEMERA = { flags: MessageFlags.Ephemeral };
 // Revezamento entre PCs: só um bot fica ligado ao Discord; os outros esperam de reserva.
 const PC = String(process.env.NOME_DO_PC || process.env.COMPUTERNAME || os.hostname()).slice(0, 60);
-// Troca rápida: o principal renova a cada 10 s; se ficar 35 s sem renovar, a reserva assume.
 // PRIORIDADE no .env (1 = preferido, 2 = reserva): quando o preferido volta, pega o bot de volta.
-const LIDER_EXPIRA = 35000, BATIDA_LIDER = 10000;
 const PRIORIDADE = Math.max(0, Number(process.env.PRIORIDADE || 1)) || 1;
 let papel = "iniciando";
 
@@ -47,12 +46,13 @@ const ARQ = path.join(PASTA, "estado.json");
 let estado = { canais: {}, cargos: {}, threads: {}, versoes: {}, vistos: {}, cursorLeads: "", resumoDia: "", cobrancaMes: {}, vinculos: {}, clientesAbertos: false };
 function carregarLocal() { try { return JSON.parse(fs.readFileSync(ARQ, "utf8")); } catch { return null; } }
 let salvarTimer = null;
+const copiarEstado = () => { clearTimeout(salvarTimer); return db.definir("botKaren", "estado", { json: JSON.stringify(estado), salvoEm: estado._salvoEm || new Date(db.agora()).toISOString() }); };
 function salvar() {
-  estado._salvoEm = new Date().toISOString();
+  estado._salvoEm = new Date(db.agora()).toISOString();
   fs.writeFileSync(ARQ, JSON.stringify(estado, null, 2));
   clearTimeout(salvarTimer);
   // Cópia no Firestore: reinstalar o bot em outro PC não perde canais, tópicos nem vínculos.
-  salvarTimer = setTimeout(() => db.definir("botKaren", "estado", { json: JSON.stringify(estado), salvoEm: estado._salvoEm }).catch((e) => log("cópia do estado falhou: " + e.message)), 5000);
+  salvarTimer = setTimeout(() => copiarEstado().catch((e) => log("cópia do estado falhou: " + e.message)), 5000);
 }
 async function carregarEstado() {
   // Com dois PCs revezando, vale o estado mais novo (o do Firestore costuma ser o do outro PC).
@@ -937,7 +937,7 @@ async function gravarMapa() {
 function conteudoBoasVindas() {
   const e = new EmbedBuilder().setColor(COR).setTitle("Bem-vinda à Karen Martins Cosméticos! 💝")
     .setDescription("Aqui você acompanha as **novidades**, fala direto com a Karen e, se estiver no **consórcio**, vê as suas parcelas.\n\n" +
-      "👉 Toque em **🌸 Entrar** e peça seu **set** com nome e WhatsApp. Se você já é cliente da Karen, é liberado na hora; se estiver no consórcio, ganha a tag do seu grupo.")
+      "👉 Toque em **🌸 Entrar** e peça seu **set** com nome e WhatsApp. A equipe confere e libera o seu acesso; se estiver no consórcio, ganha a tag do seu grupo.")
     .addFields({ name: "💎 Pontos e níveis", value: "Cada R$ 1 em compras vira 1 ponto. Suba de nível: 🥉 Bronze · 🥈 Prata · 🥇 Ouro. Toque em **Meus pontos**." },
       { name: "O que você vai encontrar", value: "✨ **novidades**: lançamentos e promoções\n🎫 **abrir-ticket**: fale com a Karen em particular\n⏳ **Aguardando atendimento**: entre na call e espere, a Karen te chama\n💳 **meu-consorcio**: suas parcelas (para consorciadas)" })
     .setThumbnail(V.LOGO_URL).setFooter({ text: "O Boticário · Eudora · Quem Disse, Berenice? · O.U.i · Consórcio" });
@@ -1612,6 +1612,8 @@ async function autocompletar(i) {
   const foco = i.options.getFocused(true);
   const texto = String(foco.value || "").toLowerCase();
   let opcoes = [];
+  // As sugestões trazem nomes de clientes e parcelas em aberto: só a equipe pode ver (o Discord as pede antes do comando).
+  if (!ehEquipe(i)) return i.respond([]).catch(() => {});
   if (foco.name === "busca") {
     let lista = [];
     try { if (texto.length >= 2) lista = await buscarCatalogo(foco.value, 25); } catch {}
@@ -2016,27 +2018,38 @@ async function entradaCliente(i) {
   const tel = C.soNumeros(i.fields.getTextInputValue("whats") || "");
   if (tel.length < 10) return i.reply({ ...EFEMERA, content: "Confira o WhatsApp com DDD (ex.: 33 99999-9999) e toque em 🌸 Entrar de novo." });
   await i.deferReply(EFEMERA);
+  // Já aprovada com esse mesmo WhatsApp: só refaz cargos e apelido (ex.: saiu e voltou ao servidor).
+  const jaTem = estado.sets?.[i.user.id];
+  if (jaTem && C.chaveTel(jaTem.tel) === C.chaveTel(tel)) {
+    const r = await aplicarSet(i.user.id);
+    return i.editReply(`Seu acesso já está liberado: **${r?.nick || jaTem.nome}**. 💝`);
+  }
+  // Saber o WhatsApp de alguém não prova que é a pessoa: a equipe confirma sempre o primeiro acesso.
+  // A resposta é a mesma achando ou não o número, para ninguém descobrir quem é cliente.
   const rv = S.acharNoRevendi(painelRV.clientes, tel, nomeDigitado);
   const cods = S.gruposDoTelefone([...grupos.values()], tel);
-  if (rv || cods.length) {
-    const nome = rv?.nome || nomeDigitado;
-    const r = await aprovarSet(i.user.id, nome, tel, "automático");
-    await enviar("alertas", { embeds: [new EmbedBuilder().setColor(VERDE).setTitle("🌸 Set aprovado automaticamente")
-      .setDescription(`<@${i.user.id}> → **${r?.nick || nome}**\n📱 ${C.fone(tel)}` + (rv ? `\n🛍️ Revendi: ${rv.nome}` : "\n🛍️ Não está no Revendi (achei pelo consórcio)") + (r?.cods?.length ? `\n💳 Grupos: ${r.cods.join(", ")}` : ""))] });
-    return i.editReply(`Prontinho, ${C.primeiroNome(nome)}! 💝 Seu set foi aprovado: **${r?.nick || nome}**.\nAgora você vê a 🌸 Área das Clientes. Para falar com a Karen por voz, entre na call **Aguardando** e espere: alguém da equipe te chama.` +
-      (r?.cods?.length ? `\nVocê está no consórcio (${r.cods.join(", ")}). Use **/minhas-parcelas** para ver sua situação (só você vê).` : ""));
-  }
-  estado.pedidosSet = { ...(estado.pedidosSet || {}), [i.user.id]: { nome: nomeDigitado, tel, em: new Date().toISOString() } }; salvar();
+  estado.pedidosSet = { ...(estado.pedidosSet || {}), [i.user.id]: { nome: rv?.nome || nomeDigitado, digitado: nomeDigitado, tel, em: new Date().toISOString() } }; salvar();
+  // O WhatsApp vai no botão: um pedido novo com outro número não pega carona na aprovação deste.
   const botoes = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`set:ok:${i.user.id}`).setLabel("Aprovar como cliente").setEmoji("✅").setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId(`set:ok:${i.user.id}:${tel}`).setLabel("Aprovar como cliente").setEmoji("✅").setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId(`set:tel:${i.user.id}`).setLabel("Corrigir WhatsApp e aprovar").setEmoji("📱").setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId(`set:nao:${i.user.id}`).setLabel("Recusar").setStyle(ButtonStyle.Danger));
+    new ButtonBuilder().setCustomId(`set:nao:${i.user.id}:${tel}`).setLabel("Recusar").setStyle(ButtonStyle.Danger));
   const mencoes = [estado.cargos?.dona, estado.cargos?.admin].filter(Boolean);
+  const achei = [rv ? `🛍️ Revendi: **${rv.nome}**` : "", cods.length ? `💳 Consórcio: ${cods.join(", ")}` : ""].filter(Boolean);
   await enviar("alertas", { content: mencoes.map((id) => `<@&${id}>`).join(" "), allowedMentions: { roles: mencoes },
     embeds: [new EmbedBuilder().setColor(AMARELO).setTitle("🌸 Pedido de set para conferir")
-      .setDescription(`<@${i.user.id}> diz ser **${nomeDigitado}** · 📱 ${C.fone(tel)}\n❓ Não achei esse WhatsApp no Revendi nem no consórcio.`)
+      .setDescription(`<@${i.user.id}> diz ser **${nomeDigitado}** · 📱 ${C.fone(tel)}\n` +
+        (achei.length ? achei.join("\n") + `\n\n⚠️ Confirme que é ela mesma (${linhaLink("chamar no WhatsApp", C.linkWhats(tel, `Oi, ${C.primeiroNome(rv?.nome || nomeDigitado)}! Aqui é a Karen 💝 Foi você que pediu para entrar no nosso Discord?`))}) antes de aprovar: ela passa a ver as parcelas e os pontos desse número.`
+          : "❓ Não achei esse WhatsApp no Revendi nem no consórcio."))
       .setFooter({ text: "Se for cliente com outro número, use Corrigir WhatsApp" })], components: [botoes] });
-  return i.editReply(`Recebemos seu pedido, ${C.primeiroNome(nomeDigitado)}! 💝 Não achei esse WhatsApp no cadastro da Karen, então a equipe vai conferir e liberar seu acesso em breve.`);
+  return i.editReply(`Recebemos seu pedido, ${C.primeiroNome(nomeDigitado)}! 💝 A equipe da Karen vai conferir e liberar seu acesso em breve. Você recebe uma mensagem aqui no Discord quando estiver pronto.`);
+}
+/** Avisa a cliente, no privado, que a equipe liberou o acesso. */
+async function avisarSetAprovado(userId, r) {
+  if (!r) return; // já saiu do servidor
+  const user = await client.users.fetch(userId).catch(() => null);
+  await user?.send(`Prontinho! 💝 Seu acesso ao Discord da Karen foi liberado: **${r.nick}**.\nAgora você vê a 🌸 Área das Clientes.` +
+    (r.cods.length ? `\nVocê está no consórcio (${r.cods.join(", ")}). Use **/minhas-parcelas** no servidor para ver sua situação (só você vê).` : "")).catch(() => {});
 }
 
 async function modalEnviado(i) {
@@ -2049,6 +2062,7 @@ async function modalEnviado(i) {
     const rv = S.acharNoRevendi(painelRV.clientes, tel, "");
     const nome = String(i.fields.getTextInputValue("nome") || "").trim() || rv?.nome || estado.pedidosSet?.[userId]?.nome || "Cliente";
     const r = await aprovarSet(userId, rv?.nome && !String(i.fields.getTextInputValue("nome") || "").trim() ? rv.nome : nome, tel, i.user.username);
+    await avisarSetAprovado(userId, r);
     if (i.message) await i.message.edit({ content: "", embeds: [EmbedBuilder.from(i.message.embeds[0]).setColor(VERDE).setFooter({ text: `✅ Aprovado por ${i.user.username}: ${r?.nick || nome}` })], components: [] }).catch(() => {});
     return i.reply({ ...EFEMERA, content: `✅ Set aprovado: **${r?.nick || nome}**` + (rv ? ` (Revendi: ${rv.nome})` : " (não está no Revendi)") + (r?.cods?.length ? ` · grupos ${r.cods.join(", ")}` : "") });
   }
@@ -2217,14 +2231,16 @@ async function componente(i) {
     if (acao === "tel") {
       return i.showModal(new ModalBuilder().setCustomId(`set:tel:${a}`).setTitle("Aprovar set com outro WhatsApp").addComponents(
         new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("whats").setLabel("WhatsApp cadastrado no Revendi/consórcio").setStyle(TextInputStyle.Short).setRequired(true).setValue(p?.tel || "")),
-        new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("nome").setLabel("Nome (vazio = nome do Revendi)").setStyle(TextInputStyle.Short).setRequired(false).setValue(p?.nome || ""))));
+        new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("nome").setLabel("Nome (vazio = nome do Revendi)").setStyle(TextInputStyle.Short).setRequired(false).setValue(p?.digitado || p?.nome || ""))));
     }
     if (!p) return i.update({ components: [] });
+    if (b && b !== p.tel) return i.reply({ ...EFEMERA, content: "Essa pessoa fez um pedido mais novo com outro WhatsApp. Use a mensagem mais recente." });
     if (acao === "nao") {
       delete estado.pedidosSet[a]; salvar();
       return i.update({ embeds: [EmbedBuilder.from(i.message.embeds[0]).setColor(V.CORES.neutro).setFooter({ text: `Recusado por ${i.user.username}` })], components: [] });
     }
     const r = await aprovarSet(a, p.nome, p.tel, i.user.username);
+    await avisarSetAprovado(a, r);
     return i.update({ content: "", embeds: [EmbedBuilder.from(i.message.embeds[0]).setColor(VERDE).setFooter({ text: `✅ Aprovado por ${i.user.username}: ${r?.nick || p.nome}` })], components: [] });
   }
   if (tipo === "cen") {
@@ -2470,66 +2486,28 @@ http.createServer((req, res) => {
   res.end(JSON.stringify({ ok: true, papel, pc: PC, revendi: estadoRevendi(), crediario: crediario.length, discordReady: client.isReady(), firebase: db.firestoreConfigurado(), servidorMontado: Boolean(estado.canais?.grupos), grupos: grupos.size, ultimoCiclo, ultimoErro }));
 }).listen(PORTA, "127.0.0.1", () => log(`status em http://127.0.0.1:${PORTA}/health`));
 
-// ---------------------------------------------------------------- revezamento entre PCs
-// Doc ti/base/botKaren/lider: { dono, vistoEm, prioridade, fixo, pedido, reservadoPara, reservadoAte }.
-// Cada PC também manda sinal em botKaren/pc-<nome> (para saber quem está vivo de reserva).
-const idPC = "pc-" + slug(PC);
-let fixoAqui = false; // true quando este PC recebeu o bot por /servidor trocar-pc (o preferido não puxa de volta)
-const vivo = (iso, ms = 30000) => iso && Date.now() - Date.parse(iso) < ms;
-async function sinalPC() { await db.definir("botKaren", idPC, { pc: PC, papel, prioridade: PRIORIDADE, vistoEm: new Date().toISOString() }); }
-async function pcsVivos() {
-  const docs = await db.listar("botKaren").catch(() => []);
-  return docs.filter((d) => String(d._id || d.id || "").startsWith("pc-") || d.pc).filter((d) => d.pc && d.pc !== PC && vivo(d.vistoEm));
-}
-/** Tenta ser o PC principal (ou continua sendo). */
-async function assumirLideranca() {
-  const agora = new Date().toISOString();
-  const atual = await db.obter("botKaren", "lider");
-  const reservado = atual?.reservadoPara && atual.reservadoPara !== PC && Date.now() < Date.parse(atual.reservadoAte || 0);
-  // Versão antiga do bot (sem "prioridade" no doc) renova só a cada 1 min: espera os 3 min de antes para não ligar os dois juntos.
-  const expira = atual && atual.prioridade === undefined ? 3 * 60000 : LIDER_EXPIRA;
-  const livre = !atual || atual.dono === PC || !atual.dono || !atual.vistoEm || Date.now() - Date.parse(atual.vistoEm) > expira;
-  if (!livre || reservado) {
-    // Sou o PC preferido e o bot está num PC de prioridade menor (e não foi trocado à mão)? Peço de volta.
-    if (atual && !reservado && !atual.fixo && PRIORIDADE < (atual.prioridade || 1) && atual.pedido !== PC)
-      await db.atualizar("botKaren", "lider", { pedido: PC, pedidoEm: agora }, atual._atualizado).catch(() => {});
-    return { ok: false, dono: atual?.dono || "?", vistoEm: atual?.vistoEm };
-  }
-  // Sou o dono e alguém (vivo) pediu o bot: entrego, reservando 40 s para ele entrar.
-  if (atual?.dono === PC && atual.pedido && atual.pedido !== PC && vivo(atual.pedidoEm)) {
-    await db.atualizar("botKaren", "lider", { dono: "", vistoEm: "", pedido: "", reservadoPara: atual.pedido, reservadoAte: new Date(Date.now() + 40000).toISOString() }, atual._atualizado).catch(() => {});
-    return { ok: false, dono: atual.pedido, entregou: true };
-  }
-  const novo = atual?.dono !== PC;
-  if (novo) fixoAqui = Boolean(atual?.reservadoPara === PC && atual?.fixoPara === PC);
-  const campos = { dono: PC, vistoEm: agora, prioridade: PRIORIDADE, fixo: fixoAqui, ...(novo ? { pedido: "", reservadoPara: "", fixoPara: "" } : {}) };
-  try {
-    if (atual) await db.atualizar("botKaren", "lider", campos, atual._atualizado);
-    else await db.definir("botKaren", "lider", campos);
-    return { ok: true };
-  } catch { return { ok: false, dono: "outro PC", vistoEm: agora }; }
-}
+// ---------------------------------------------------------------- revezamento entre PCs (regras em revezamento.js)
+const revezamento = criarRevezamento({ db, pc: PC, prioridade: PRIORIDADE, idPC: "pc-" + slug(PC),
+  // O outro PC começa do estado mais novo (sem esperar os 5 s da cópia automática).
+  antesDeEntregar: async () => estado._salvoEm && copiarEstado().catch((e) => log("cópia do estado falhou: " + e.message)) });
 /** /servidor trocar-pc: entrega o bot para o outro PC que estiver ligado de reserva. */
 async function passarParaOutroPC(quem) {
-  const outros = await pcsVivos();
-  if (!outros.length) return "⚠️ Nenhum outro PC está ligado de reserva agora (o bot precisa estar instalado e o PC ligado).";
-  const alvo = outros.sort((a, b) => (a.prioridade || 1) - (b.prioridade || 1))[0].pc;
-  const atual = await db.obter("botKaren", "lider");
-  await db.atualizar("botKaren", "lider", { dono: "", vistoEm: "", pedido: "", reservadoPara: alvo, fixoPara: alvo, reservadoAte: new Date(Date.now() + 40000).toISOString() }, atual?._atualizado);
-  await avisarLog(`🔁 ${quem} passou o bot de **${PC}** para **${alvo}** (troca manual; fica lá até o próximo /servidor trocar-pc ou até aquele PC parar).`).catch(() => {});
+  const alvo = await revezamento.passarParaOutro();
+  if (!alvo) return "⚠️ Nenhum outro PC está ligado de reserva agora (o bot precisa estar instalado e o PC ligado).";
   setTimeout(() => { client.destroy(); process.exit(0); }, 3000);
-  return `🔁 Passando o bot para **${alvo}**. Em uns 20 segundos ele volta a responder de lá.`;
+  await avisarLog(`🔁 ${quem} passou o bot de **${PC}** para **${alvo}** (troca manual; fica lá até o próximo /servidor trocar-pc ou até aquele PC parar).`).catch(() => {});
+  return `🔁 Passando o bot para **${alvo}**. Em uns 30 segundos ele volta a responder de lá.`;
 }
 
 async function iniciar() {
   if (!db.firestoreConfigurado()) { papel = "principal"; await carregarEstado(); return client.login(TOKEN); }
-  let aviso = "";
+  let aviso = "", ultimoSinal = 0;
   for (;;) {
     let r;
-    try { r = await assumirLideranca(); } catch (e) { r = { ok: false, dono: "?", erro: e.message }; }
+    try { r = await revezamento.assumir(); } catch (e) { r = { ok: false, dono: "?", erro: e.message }; }
     if (r.ok) break;
     papel = "reserva";
-    await sinalPC().catch(() => {});
+    if (Date.now() - ultimoSinal >= SINAL_RESERVA) { ultimoSinal = Date.now(); await revezamento.sinal(papel).catch(() => {}); }
     // Se o PC principal não tem o login do Revendi e este tem, a leitura do Revendi roda daqui
     // (só grava no Firebase; o principal posta no Discord).
     if (revendiAtivo()) {
@@ -2540,22 +2518,26 @@ async function iniciar() {
     }
     const msg = r.erro ? `reserva: sem acesso ao Firebase (${r.erro}); tentando de novo` : `reserva: o PC "${r.dono}" está com o bot; assumo se ele ficar ${LIDER_EXPIRA / 1000} s sem sinal`;
     if (msg !== aviso) { log(msg); aviso = msg; }
-    await new Promise((ok) => setTimeout(ok, BATIDA_LIDER));
+    await new Promise((ok) => setTimeout(ok, BATIDA_RESERVA));
   }
   papel = "principal";
-  log(`principal: este PC (${PC}) está com o bot (prioridade ${PRIORIDADE}${fixoAqui ? ", troca manual" : ""})`);
-  // Renova a cada 10 s. Se outro PC assumiu ou pediu o bot (o preferido voltou), sai e volta como reserva.
+  log(`principal: este PC (${PC}) está com o bot (prioridade ${PRIORIDADE}${revezamento.fixo() ? ", troca manual" : ""})`);
+  // Se outro PC assumiu ou pediu o bot (o preferido voltou), sai e volta como reserva.
+  // Falha do Firebase (cota, internet) não derruba: continua principal e tenta de novo na próxima batida.
+  let renovando = false;
   setInterval(async () => {
+    if (renovando) return;
+    renovando = true;
     try {
-      await sinalPC().catch(() => {});
-      const r = await assumirLideranca();
+      const r = await revezamento.assumir();
       if (!r.ok) {
         log(r.entregou ? `entregando o bot para "${r.dono}" (PC preferido voltou); este volta para a reserva` : `o PC "${r.dono}" assumiu o bot; este volta para a reserva`);
         if (r.entregou) await avisarLog(`🔁 O PC **${r.dono}** voltou e pegou o bot de volta (${PC} fica de reserva).`).catch(() => {});
         client.destroy(); process.exit(0);
       }
-    } catch (e) { log("revezamento: " + e.message); }
-  }, BATIDA_LIDER);
+    } catch (e) { log("revezamento (continuo principal): " + e.message); }
+    finally { renovando = false; }
+  }, BATIDA_PRINCIPAL);
   await carregarEstado();
   return client.login(TOKEN);
 }
