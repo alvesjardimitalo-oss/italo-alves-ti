@@ -16,10 +16,10 @@ o que você faz no painel aparece no Discord, e o que você faz no Discord volta
 | **#banco-de-reserva** | Quem se inscreveu em `/karen/consorcio/` para o próximo grupo |
 | **#pedidos-da-loja / #sacola-misteriosa / #roleta** | O que chega pela loja do site |
 | **#resumo-do-dia** | Todo dia às 8h: recebido no mês, quem falta, atrasos, **quem quitou e não resgatou**, próximo grupo e o que chegou nas últimas 24 h. **No dia 1:** relatório do mês anterior (recebido, %, atraso, renovação, nota média, críticas e sugestões, reservas e resgates) |
-| **Fim de grupo** | No penúltimo e no último mês de cada grupo, em #alertas: quitados, resgates pendentes, placar da renovação e menu para mandar o link a quem não respondeu |
+| **Fim de grupo** | No penúltimo e no último mês de cada grupo, em #cobrancas: quitados, resgates pendentes, placar da renovação e menu para mandar o link a quem não respondeu |
 | **Renovação no tópico** | Ao lado de cada membro em #grupos: 🔁 renova · 🤔 talvez · ❌ não · ⏳ sem resposta (cruzado pelo WhatsApp do formulário) |
 | **#resgates** | Cada resgate vem com o **lembrete para lançar no Revendi** (itens, prêmio e diferença) e o botão *Lançado no Revendi* |
-| **Backup** | Todo domingo, um arquivo com os grupos em #logs-do-bot |
+| **Backup** | Todo domingo, um arquivo em #logs-do-bot com grupos, vínculos das clientes, tickets abertos e configurações |
 | **#alertas** | Aviso na hora de renovação, reserva e pedido |
 | **🌸 Área das Clientes** | Já criada e **escondida**. `/servidor clientes abrir` mostra para quem tiver o cargo Cliente/Consorciada; `/minhas-parcelas` mostra a situação só para a própria cliente |
 
@@ -33,7 +33,7 @@ Os grupos (mensalidade, parcelas, prêmio, vagas, membros) são configurados no 
 | O quê | Como funciona |
 | --- | --- |
 | **⏰ Cobrança de resposta** | Ticket sem resposta da equipe em 15 min → aviso em #alertas; em 1 h → alerta vermelho. Só no horário de atendimento (`HORARIO_ATENDIMENTO=8-20`, seg. a sáb.). Assumir ou responder conta como resposta. |
-| **🔔 Aguardando a cada 30 s** | Enquanto a cliente estiver na call ⏳ Aguardando, #alertas avisa toda a equipe e a liderança (@here + Karen/Admin/equipe) **a cada 30 segundos** (até 1 h), apagando o aviso anterior. Para quando alguém puxa ou ela sai. |
+| **🔔 Aguardando a cada 2 min** | Enquanto a cliente estiver na call ⏳ Aguardando, #alertas avisa toda a equipe e a liderança (@here + Karen/Admin/equipe) **a cada 2 minutos, no horário de atendimento** (até 1 h), apagando o aviso anterior. Para quando alguém puxa ou ela sai. |
 | **💬 `/resposta`** | Respostas prontas no ticket: recebido, pedir foto, tem na pronta-entrega, é por encomenda, comprovante do Pix, pedido chegou, combinar entrega, consórcio, troca, pode fechar, ainda está aí. Edite em `RESPOSTAS_PRONTAS` no index.js. |
 | **🔊 Call do ticket** | Botão **Abrir call** dentro do ticket: cria uma call só da cliente com a equipe, que some sozinha quando fica vazia. |
 | **✅ Ticket aberto** | A cliente recebe a confirmação na tela e no privado ("em breve alguém da equipe responde"), com botão para ir ao ticket. |
@@ -70,6 +70,7 @@ Ele abre o Bloco de Notas: cole o token e o ID do servidor, **Ctrl+S** e feche.
 No Discord, em qualquer canal do servidor, digite **`/servidor montar`** → **Sim, apagar tudo e montar**.
 Ele apaga **todos** os canais e cargos antigos do High OS e cria tudo. Depois remova o bot antigo do High OS do servidor (botão direito nele › Expulsar).
 Depois dê o cargo **👑 Karen** para a Karen.
+Com o servidor montado, o comando fica **bloqueado** (apagaria tudo). Para usar de novo: `PERMITIR_MONTAR=sim` no `.env` e **Reiniciar**.
 
 ## Atalhos (pasta "Karen Bot" na Área de Trabalho)
 | Atalho | Para quê |
@@ -92,6 +93,24 @@ o primeiro que liga vira o **principal**; o outro fica de **reserva** e assume s
 no outro, o preferido pega o bot de volta quando volta; `/servidor trocar-pc` troca na hora pelo Discord. O atalho **Status** mostra o papel de cada PC, e o painel mostra em qual PC o bot está.
 A hora usada é a do servidor do Firebase, então relógio errado no Windows não atrapalha. Se o Firebase falhar (cota, internet), o principal continua ligado e tenta de novo.
 **Atualize os dois PCs juntos:** com versões diferentes, um pode tomar o bot do outro. O controle fica em `ti/base/botKaren/lider` no Firebase.
+
+## Cargos da equipe
+| Cargo | O que vê e faz |
+| --- | --- |
+| **👑 Karen / 🛠️ Admin** | Tudo. Só eles aprovam clientes, criam grupos, anunciam e usam `/servidor` |
+| **💰 Financeiro** | Tudo, menos #logs-do-bot e o que é só de Karen/Admin: vendas, lucro, crediário, consórcio, comprovantes e baixas |
+| **💼 Atendente** | Tickets, calls, #alertas, pedidos do site, entregas, estoque, aniversários e clientes sumidas. Não vê lucro, crediário nem consórcio |
+
+Cargos criados à mão com Equipe, Vendas, Suporte etc. no nome valem como **Atendente**. O botão **💳 Situação financeira** dos avisos só abre para Karen, Admin e Financeiro.
+
+## Ligar sem entrar no Windows
+O instalador deixa o bot ligando junto com o PC. Em PCs instalados antes, **rode o instalador de novo** (Atualizar não muda isso). O PC não pode suspender: Configurações › Sistema › Energia › Suspender › **Nunca**.
+
+## Monitor externo (avisa em minutos quando o bot cai)
+O monitor do GitHub pode demorar horas. Para avisar em minutos:
+1. Crie uma conta grátis em <https://healthchecks.io> e um *check* com **Period 1 minute** e **Grace 5 minutes**.
+2. Em **Integrations**, ligue o e-mail (ou o Discord).
+3. Copie o endereço de ping e ponha nos dois PCs, no `.env`: `MONITOR_URL=https://hc-ping.com/...`. Depois **Reiniciar**.
 
 ## Com o PC desligado
 O site e o painel funcionam normal. Quando o PC liga, o bot posta o que chegou enquanto esteve desligado
@@ -157,12 +176,12 @@ equipe em #alertas com a ficha dela (WhatsApp, compras no Revendi, grupos, credi
 e fecha sozinho em 72 h. Máximo de 2 tickets abertos por cliente.
 
 **Atendimento por voz:** a cliente só vê a call **Aguardando**: entra, mas não fala nem escreve. Ao entrar, #alertas avisa
-toda a equipe (@here + cargos) com WhatsApp, consórcio e crediário dela e os botões **Puxar para a minha call** (quem já está
+toda a equipe (@here + cargos) com WhatsApp e consórcio dela e os botões **Puxar para a minha call** (quem já está
 numa call de atendimento) ou **Atendimento 01/02/03** (mostra se está ocupada). O bot libera aquela call só para essa cliente,
 move ela e, quando ela sai, tira a liberação: as calls de atendimento e as da equipe continuam invisíveis para clientes.
 Calls que já existem são adotadas pelo nome ("aguard"/"espera" = espera; "atendimento"/"suporte" = 01, 02, 03;
 "equipe"/"vendas"/"reuni" = equipe), sem renomear nem criar outras. Cargos criados à mão com Equipe, Vendas, Suporte,
-Atendente, Staff, Colaboradora, Moderação ou Gerente no nome contam como equipe. Precisa estar aberta: `/servidor clientes abrir`. Calls/canais criados à mão: `/servidor acesso` escolhe quem acessa;
+Atendente, Staff, Colaboradora, Moderação ou Gerente no nome contam como 💼 Atendente. Precisa estar aberta: `/servidor clientes abrir`. Calls/canais criados à mão: `/servidor acesso` escolhe quem acessa;
 `/servidor mapa` mostra quem vê cada canal (também gravado em `dados/servidor-mapa.json` a cada hora).
 
 **Visual:** foto, banner e cores da Karen (monograma KC, vinho, rosé e dourado) no bot e no ícone do servidor; logo no topo e

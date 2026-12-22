@@ -10,7 +10,7 @@
 #    2. baixa só a pasta karen-bot do GitHub
 #    3. abre o Bloco de Notas para colar as variáveis (.env) — reaproveita a chave do
 #       Firebase do bot do High OS, se ela já estiver neste PC
-#    4. liga o bot sozinho quando você entra no Windows e reinicia se cair
+#    4. liga o bot junto com o Windows (mesmo sem ninguém entrar) e reinicia se cair
 #    5. cria a pasta "Karen Bot" na Área de Trabalho com Status/Log/Reiniciar/Parar/Atualizar
 #  Não precisa de Tailscale nem de endereço público: o bot só conversa com o Discord e o Firebase.
 #  Nenhum segredo fica neste arquivo nem no GitHub.
@@ -174,17 +174,30 @@ while (`$true) {
 [IO.File]::WriteAllText($Runner, $runnerTxt, (New-Object System.Text.UTF8Encoding($true)))
 $usuario = "$env:USERDOMAIN\$env:USERNAME"
 $acao    = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Runner`""
-$gatilho = New-ScheduledTaskTrigger -AtLogOn -User $usuario
+$aoEntrar = New-ScheduledTaskTrigger -AtLogOn -User $usuario
+$aoLigar  = New-ScheduledTaskTrigger -AtStartup
 $config  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-$quem    = New-ScheduledTaskPrincipal -UserId $usuario -LogonType Interactive -RunLevel Limited
-Register-ScheduledTask -TaskName $Task -Action $acao -Trigger $gatilho -Settings $config -Principal $quem -Force | Out-Null
-Start-ScheduledTask -TaskName $Task
-$vivo = $false
-for ($i = 0; $i -lt 30 -and -not $vivo; $i++) {
-  Start-Sleep -Seconds 3
-  try { $h = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 5; $vivo = [bool]$h.ok } catch {}
+function Ligar-Tarefa([string]$logon, $gatilhos) {
+  $quem = New-ScheduledTaskPrincipal -UserId $usuario -LogonType $logon -RunLevel Limited
+  Register-ScheduledTask -TaskName $Task -Action $acao -Trigger $gatilhos -Settings $config -Principal $quem -Force | Out-Null
+  Start-ScheduledTask -TaskName $Task
+  for ($i = 0; $i -lt 30; $i++) {
+    Start-Sleep -Seconds 3
+    try { $r = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 5; if ($r.ok) { return $r } } catch {}
+  }
+  return $null
 }
-if (-not $vivo) { Falha ("O bot não respondeu. Veja o log: " + (Join-Path $Logs 'bot.log')) }
+# S4U: roda com a sua conta sem precisar entrar no Windows, e sem guardar a senha.
+# Se este PC não aceitar (algumas contas de empresa), volta ao modo antigo: liga quando você entra.
+$h = $null
+try { $h = Ligar-Tarefa 'S4U' @($aoLigar, $aoEntrar) } catch { Aviso ('Este PC não aceitou ligar o bot sem login: ' + $_.Exception.Message) }
+if ($h) { Ok 'O bot liga junto com o Windows, mesmo sem ninguém entrar.' }
+else {
+  Aviso 'Usando o modo antigo: o bot liga quando você entra no Windows.'
+  Parar-Bot
+  $h = Ligar-Tarefa 'Interactive' @($aoEntrar)
+}
+if (-not $h) { Falha ("O bot não respondeu. Veja o log: " + (Join-Path $Logs 'bot.log')) }
 Ok "Bot rodando (tarefa '$Task') · papel: $($h.papel) · Firebase: $($h.firebase)"
 if ($h.papel -eq 'reserva') { Ok 'Outro PC já está com o bot: este fica de reserva e assume se aquele parar.' }
 
@@ -192,12 +205,13 @@ if ($h.papel -eq 'reserva') { Ok 'Outro PC já está com o bot: este fica de res
 Passo '5/5 Atalhos'
 $manageTxt = @"
 # Gerado pelo instalador do Bot da Karen.
-param([string]`$Acao = 'status')
+param([string]`$Acao = 'status', [switch]`$Elevado)
 `$Clone = '$Clone'; `$App = '$App'; `$Task = '$Task'; `$Port = $Port; `$Log = '$(Join-Path $Logs 'bot.log')'
 function Parar { Stop-ScheduledTask -TaskName `$Task -ErrorAction SilentlyContinue
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { `$_.CommandLine -like '*karen-bot*' } | ForEach-Object { Stop-Process -Id `$_.ProcessId -Force -ErrorAction SilentlyContinue }
   Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { `$_.CommandLine -like '*KarenBot*executar.ps1*' } | ForEach-Object { Stop-Process -Id `$_.ProcessId -Force -ErrorAction SilentlyContinue } }
-function Status { Write-Host ('Tarefa: ' + (Get-ScheduledTask -TaskName `$Task).State)
+function Status { Write-Host ('Versão: ' + (git -C `$Clone log -1 --format='%h de %cd' --date=format:'%d/%m/%Y %H:%M'))
+  Write-Host ('Tarefa: ' + (Get-ScheduledTask -TaskName `$Task).State)
   try { `$h = Invoke-RestMethod "http://127.0.0.1:`$Port/health" -TimeoutSec 8
     Write-Host ("Este PC: " + `$h.pc + " · papel: " + `$h.papel + " (reserva = esperando; assume se o outro PC parar)") -ForegroundColor Cyan
     Write-Host ("Bot respondendo · Discord: " + `$h.discordReady + " · Firebase: " + `$h.firebase + " · servidor montado: " + `$h.servidorMontado + " · grupos: " + `$h.grupos) -ForegroundColor Green
@@ -205,11 +219,23 @@ function Status { Write-Host ('Tarefa: ' + (Get-ScheduledTask -TaskName `$Task).
     if (`$h.revendi.ativo) { if (`$h.revendi.ultimoErro) { Write-Host ("Revendi: " + `$h.revendi.ultimoErro) -ForegroundColor Yellow } else { Write-Host ("Revendi: ok · última leitura " + `$h.revendi.ultimoOk + " · " + `$h.crediario + " parcelas") -ForegroundColor Green } }
     else { Write-Host 'Revendi: desligado (REVENDI_ATIVO no .env)' } }
   catch { Write-Host 'SEM RESPOSTA: o bot não está rodando. Use Reiniciar e veja o log.' -ForegroundColor Red } }
+# O bot roda fora da sua sessão do Windows: se este atalho não conseguir pará-lo, pede permissão de administrador.
+if (`$Acao -in 'reiniciar','parar','atualizar') {
+  Parar; Start-Sleep 2
+  `$aindaVivo = `$false
+  try { `$aindaVivo = [bool](Invoke-RestMethod "http://127.0.0.1:`$Port/health" -TimeoutSec 4).ok } catch {}
+  if (`$aindaVivo -and -not `$Elevado) {
+    Write-Host 'Preciso da permissão de administrador para parar o bot. Confirme na janela do Windows.' -ForegroundColor Yellow
+    Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -NoExit -ExecutionPolicy Bypass -File ```"`$PSCommandPath```" `$Acao -Elevado"
+    return
+  }
+  if (`$aindaVivo) { Write-Host 'Não consegui parar o bot. Reinicie o PC e tente de novo.' -ForegroundColor Red; return }
+}
 switch (`$Acao) {
   'log'       { Get-Content `$Log -Tail 80 -Wait -Encoding UTF8 }
-  'reiniciar' { Parar; Start-ScheduledTask -TaskName `$Task; Start-Sleep 10; Status }
-  'parar'     { Parar; Write-Host 'Bot parado. Ele volta quando você entrar no Windows de novo (ou use Reiniciar).' }
-  'atualizar' { Parar; git -C `$Clone pull --ff-only; Push-Location `$App; npm.cmd install --omit=dev --no-audit --no-fund --loglevel=error; npm.cmd run -s check; Pop-Location; Start-ScheduledTask -TaskName `$Task; Start-Sleep 10; Status }
+  'reiniciar' { Start-ScheduledTask -TaskName `$Task; Start-Sleep 10; Status }
+  'parar'     { Write-Host 'Bot parado. Ele volta quando o PC ligar ou você entrar no Windows de novo (ou use Reiniciar).' }
+  'atualizar' { git -C `$Clone pull --ff-only; Push-Location `$App; npm.cmd install --omit=dev --no-audit --no-fund --loglevel=error; npm.cmd run -s check; Pop-Location; Start-ScheduledTask -TaskName `$Task; Start-Sleep 10; Status }
   'variaveis' { notepad '$EnvFile'; Write-Host 'Depois de salvar, use Reiniciar.' }
   default     { Status }
 }
@@ -224,4 +250,4 @@ foreach ($nome in $atalhos.Keys) {
 }
 Ok "Pasta 'Karen Bot' criada na Área de Trabalho."
 Write-Host ''
-Write-Host '  PRONTO! Agora, no Discord, digite /servidor montar no servidor do High OS.' -ForegroundColor Green
+Write-Host '  PRONTO! Agora, no Discord, confira o servidor. Se for um servidor novo, digite /servidor montar.' -ForegroundColor Green

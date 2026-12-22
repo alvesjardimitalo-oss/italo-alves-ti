@@ -14,7 +14,7 @@ import {
 } from "discord.js";
 import * as db from "./firestore.js";
 import * as C from "./consorcio.js";
-import { montarServidor, alternarAreaClientes, completarCanais, ESTRUTURA, mapaServidor, permissoes, RE_EQUIPE, cargosEquipeExtras } from "./servidor.js";
+import { montarServidor, alternarAreaClientes, completarCanais, completarCargos, aplicarAcessosEquipe, ESTRUTURA, mapaServidor, permissoes, RE_EQUIPE, cargosEquipeExtras } from "./servidor.js";
 import * as CR from "./crediario.js";
 import { sincronizarRevendi, estadoRevendi, revendiAtivo, forcarSincronizacao, buscarCatalogo } from "./revendi.js";
 import * as PR from "./painel-revendi.js";
@@ -94,6 +94,12 @@ const ehEquipe = (i) => {
   const ids = [estado.cargos?.dona, estado.cargos?.admin].filter(Boolean);
   return ids.some((id) => m.roles?.cache?.has(id));
 };
+/** Karen, Admin ou 💰 Financeiro: crediário, consórcio, vendas e baixas. */
+const ehFinanceiro = (i) => ehEquipe(i) || Boolean(estado.cargos?.financeiro && i.member?.roles?.cache?.has(estado.cargos.financeiro));
+/** Qualquer pessoa da equipe (inclui 💼 Atendente e cargos criados à mão). */
+const ehAtendente = (i) => ehFinanceiro(i) || Boolean(ehDaEquipe(i.member));
+/** Cargos marcados nos avisos para a equipe. */
+const cargosDaEquipe = () => [...["dona", "admin", "atendente", "financeiro"].map((k) => estado.cargos?.[k]), ...cargosEquipeExtras(guild, estado.cargos).map((r) => r.id)].filter(Boolean);
 const linhaLink = (rotulo, url) => url ? `[${rotulo}](${url})` : rotulo;
 
 // ---------------------------------------------------------------- respostas prontas (/resposta)
@@ -559,7 +565,7 @@ async function avisoFimDeGrupo(g, ultimo) {
       `**Renovação:** 🔁 ${cont.sim} · 🤔 ${cont.talvez} · ❌ ${cont.nao} · ⏳ ${semResposta.length} sem resposta`,
       semResposta.length ? "\nUse o menu para mandar o link de renovação a quem ainda não respondeu." : "\nTodo mundo já respondeu a renovação. 🎉"].join("\n"));
   const comp = [menuMembros("ren", g, semResposta.filter((m) => m.whatsapp).map((m) => ({ m, descricao: C.fone(m.whatsapp) })), "🔁 Mandar renovação para…")].filter(Boolean);
-  await enviar("alertas", { embeds: [e], components: comp });
+  await enviar("cobrancas", { embeds: [e], components: comp });
 }
 
 async function relatorioMensal(ym) {
@@ -612,9 +618,10 @@ async function relatorioMensal(ym) {
 }
 
 async function backupSemanal() {
-  const dados = { geradoEm: new Date().toISOString(), grupos: [...grupos.values()].map(({ _atualizado, ...g }) => g) };
-  const arquivo = new AttachmentBuilder(Buffer.from(JSON.stringify(dados, null, 2), "utf8"), { name: `consorcio-backup-${C.agoraSP().data}.json` });
-  await enviar("logs", { content: `💾 Backup semanal dos grupos do consórcio (${dados.grupos.length} grupos). Guarde se quiser; o painel continua sendo a fonte oficial.`, files: [arquivo] });
+  // estado: vínculos e sets das clientes, tickets abertos, avaliações, metas, avisos e ids de canais e cargos.
+  const dados = { geradoEm: new Date().toISOString(), estado, grupos: [...grupos.values()].map(({ _atualizado, ...g }) => g) };
+  const arquivo = new AttachmentBuilder(Buffer.from(JSON.stringify(dados, null, 2), "utf8"), { name: `karen-bot-backup-${C.agoraSP().data}.json` });
+  await enviar("logs", { content: `💾 Backup semanal: ${dados.grupos.length} grupos do consórcio, ${Object.keys(estado.sets || {}).length} clientes ligadas ao WhatsApp, tickets abertos e configurações. ⚠️ Tem dados de clientes: não repasse.`, files: [arquivo] });
 }
 
 async function cobrancasCrediario() {
@@ -948,7 +955,8 @@ function conteudoBoasVindas() {
 // ---------------------------------------------------------------- fila de atendimento por voz
 // Cliente entra em ⏳ Aguardando → aviso em #alertas marcando Karen/Admin, com botões para puxar para 🎧 Atendimento 1/2.
 const avisosEspera = new Map(); // userId → mensagem do aviso
-// Enquanto a cliente espera, repete o aviso para a equipe e a liderança a cada 30 s (até 1 h).
+// Enquanto a cliente espera, repete o aviso para a equipe a cada 2 min (até 1 h), só no horário de atendimento.
+const AVISO_ESPERA = Math.max(30, Number(process.env.AVISO_ESPERA_SEGUNDOS || 120)) * 1000;
 const lembretesEspera = new Map(); // userId → { timer, msg, desde }
 function pararLembreteEspera(userId) {
   const l = lembretesEspera.get(userId);
@@ -961,15 +969,18 @@ function iniciarLembreteEspera(membro) {
   const l = { desde: Date.now(), msg: null, timer: null };
   l.timer = setInterval(async () => {
     if (membro.voice?.channelId !== estado.canais?.callespera || Date.now() - l.desde > 3600e3) return pararLembreteEspera(membro.id);
+    if (!noExpediente()) return;
     const c = await canal("alertas");
     l.msg?.delete().catch(() => {});
-    const mencoes = [estado.cargos?.dona, estado.cargos?.admin, ...cargosEquipeExtras(guild, estado.cargos).map((r) => r.id)].filter(Boolean);
+    const mencoes = cargosDaEquipe();
     const seg = Math.round((Date.now() - l.desde) / 1000), tempo = seg >= 60 ? `${Math.floor(seg / 60)} min ${seg % 60}s` : `${seg}s`;
     l.msg = await c?.send({ content: `🔔 @here ${mencoes.map((id) => `<@&${id}>`).join(" ")} — **${membro.displayName}** está esperando na call há **${tempo}**! Alguém puxa? 🎧`,
       allowedMentions: { parse: ["everyone"], roles: mencoes } }).catch(() => null);
-  }, 30000);
+  }, AVISO_ESPERA);
   lembretesEspera.set(membro.id, l);
 }
+// Parcelas e atrasos ficam atrás deste botão: só Karen, Admin e Financeiro abrem.
+const botaoFicha = (userId) => new ButtonBuilder().setCustomId(`ficha:${userId}`).setLabel("Situação financeira").setEmoji("💳").setStyle(ButtonStyle.Secondary);
 const CALLS_ATEND = ["callatend1", "callatend2", "callatend3"];
 const ehCallAtend = (id) => id && CALLS_ATEND.some((k) => estado.canais?.[k] === id);
 /** Libera só para essa cliente a call de atendimento (as outras clientes continuam sem ver) e move ela. */
@@ -982,17 +993,15 @@ async function tirarLiberacao(canalId, userId) {
   const ch = guild.channels.cache.get(canalId);
   if (ch?.permissionOverwrites?.cache?.has(userId)) await ch.permissionOverwrites.delete(userId, "Fim do atendimento").catch(() => {});
 }
-const ehDaEquipe = (m) => m?.permissions?.has(PermissionFlagsBits.Administrator) || [estado.cargos?.dona, estado.cargos?.admin].some((id) => id && m?.roles?.cache?.has(id)) || m?.roles?.cache?.some((r) => RE_EQUIPE.test(r.name) && !r.managed);
+const ehDaEquipe = (m) => m?.permissions?.has(PermissionFlagsBits.Administrator) || ["dona", "admin", "atendente", "financeiro"].some((k) => estado.cargos?.[k] && m?.roles?.cache?.has(estado.cargos[k])) || m?.roles?.cache?.some((r) => RE_EQUIPE.test(r.name) && !r.managed);
 async function entrouNaEspera(membro) {
   const c = await canal("alertas");
   if (!c) return;
   const tel = estado.vinculos?.[membro.id], chave = tel ? C.chaveTel(tel) : "";
   const cons = chave ? [...new Set([...grupos.values()].filter((g) => (g.membros || []).some((m) => C.chaveTel(m.whatsapp) === chave)).map((g) => g.codigo))] : [];
-  const cred = chave ? clientesCrediario().find((x) => C.chaveTel(x.whatsapp) === chave) : null;
   const linhas = [`${membro} está na call **⏳ Aguardando atendimento**.`];
   if (tel) linhas.push(`📱 ${C.fone(tel)}`);
   if (cons.length) linhas.push(`💳 Consórcio: ${cons.join(", ")}`);
-  if (cred?.atrasadas?.length) linhas.push(`⚠️ Crediário: ${cred.atrasadas.length} parcela(s) em atraso (${C.brl(cred.emAtraso)})`);
   const linha = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`atd:minha:${membro.id}`).setLabel("Puxar para a minha call").setEmoji("🎧").setStyle(ButtonStyle.Success));
   for (const k of CALLS_ATEND) {
     const ch = guild.channels.cache.get(estado.canais?.[k]);
@@ -1000,7 +1009,8 @@ async function entrouNaEspera(membro) {
     const ocupada = ch.members?.some((m) => !ehDaEquipe(m));
     linha.addComponents(new ButtonBuilder().setCustomId(`atd:puxar:${membro.id}:${k}`).setLabel(curto(ch.name.replace(/^[^\p{L}\p{N}]+/u, ""), 30) + (ocupada ? " (ocupada)" : "")).setStyle(ocupada ? ButtonStyle.Secondary : ButtonStyle.Primary));
   }
-  const mencoes = [estado.cargos?.dona, estado.cargos?.admin, ...cargosEquipeExtras(guild, estado.cargos).map((r) => r.id)].filter(Boolean);
+  if (tel) linha.addComponents(botaoFicha(membro.id));
+  const mencoes = cargosDaEquipe();
   const msg = await c.send(V.decorar({ content: "@here " + mencoes.map((id) => `<@&${id}>`).join(" "), allowedMentions: { parse: ["everyone"], roles: mencoes },
     embeds: [new EmbedBuilder().setColor(AMARELO).setTitle(`🔔 ${curto(membro.displayName, 60)} aguardando atendimento`).setDescription(linhas.join("\n")).setFooter({ text: "Toque para puxar para a call de atendimento" }).setTimestamp()],
     components: [linha] })).catch((e) => { log("aviso de espera: " + e.message); return null; });
@@ -1176,11 +1186,11 @@ function conteudoMeuConsorcio() {
 }
 
 // ---------------------------------------------------------------- guias fixados (para que serve cada canal da equipe)
-const GUIA_VERSAO = 2;
+const GUIA_VERSAO = 3;
 const GUIAS = {
   hoje: ["🌸 Painel do dia", "Uma mensagem que se atualiza sozinha: vendas de hoje e do mês, **meta** (`/revendi meta`), crediário, consórcio, entregas, aniversários e estoque. Não precisa fazer nada aqui, é só olhar."],
   resumo: ["📋 Resumo do dia", "**8h**: resumo com consórcio, crediário, vendas e o gráfico dos últimos 14 dias.\n**Dia 1**: relatório do mês do consórcio (com gráfico de quem pagou).\nMensagens com mais de 15 dias são apagadas sozinhas (os relatórios do mês ficam)."],
-  alertas: ["🔔 Alertas · o que pede ação", "Aqui chega o que precisa de alguém:\n• 🔔 **cliente aguardando na call**: toque em **Puxar** (ou entre num Atendimento e use *Puxar para a minha call*)\n• 🎫 **ticket aberto**, com a ficha da cliente\n• 🌸 **pedido de set** para conferir (Aprovar / Corrigir WhatsApp / Recusar)\n• 🔔 novo formulário do site\nMensagens com mais de 7 dias somem sozinhas."],
+  alertas: ["🔔 Alertas · o que pede ação", "Aqui chega o que precisa de alguém:\n• 🔔 **cliente aguardando na call**: toque em **Puxar** (ou entre num Atendimento e use *Puxar para a minha call*)\n• 🎫 **ticket aberto**, com a ficha da cliente (💳 *Situação financeira*: só Karen, Admin e Financeiro)\n• 🌸 **pedido de set** para conferir (Aprovar / Corrigir WhatsApp / Recusar)\n• 🔔 novo formulário do site\nMensagens com mais de 7 dias somem sozinhas."],
   rvVendas: ["💰 Vendas do Revendi", "Cada venda lançada no Revendi aparece aqui (em até 30 min): cliente, itens com foto, valor, pagamento, lucro e entrega. Botão **Agradecer no WhatsApp** abre a mensagem pronta. Fica tudo guardado."],
   crediario: ["💳 Crediário", "**9h**: quem vence hoje e quem está atrasado, com gráfico do que entra nas próximas semanas e menu para **cobrar no WhatsApp** (abre a mensagem pronta). Dar baixa é no Revendi. Guarda 3 dias."],
   rvEntregas: ["🚚 Entregas", "Painel fixo com as vendas **não entregues** no Revendi e há quantos dias esperam (🟢 até 1 dia · 🟡 2-3 · 🔴 +3). Menu para combinar a entrega no WhatsApp. Marcou como entregue no Revendi? Some daqui sozinho."],
@@ -1398,12 +1408,10 @@ async function abrirTicket(i, tipo, texto) {
     if (h) linhas.push(`🛍️ ${h.compras} compra(s) no ano · ${C.brl(h.total)} · última ${C.dataBR(h.ultima)}`);
     if (set?.grupos?.length) linhas.push(`💳 Consórcio: ${set.grupos.join(", ")}`);
     const nv = S.nivel(gastoNoAno(tel)); if (nv.atual) linhas.push(`${nv.atual.emoji} Nível ${nv.atual.nome} · ${nv.pontos} pontos`);
-    const cr = clientesCrediario().find((x) => C.chaveTel(x.whatsapp) === C.chaveTel(tel));
-    if (cr?.atrasadas?.length) linhas.push(`⚠️ Crediário: ${cr.atrasadas.length} parcela(s) em atraso (${C.brl(cr.emAtraso)})`);
   } else linhas.push("❔ Sem set (WhatsApp não ligado)");
-  const mencoes = [estado.cargos?.dona, estado.cargos?.admin, ...cargosEquipeExtras(guild, estado.cargos).map((r) => r.id)].filter(Boolean);
+  const mencoes = cargosDaEquipe();
   await enviar("alertas", { content: mencoes.map((id) => `<@&${id}>`).join(" "), allowedMentions: { roles: mencoes },
-    embeds: [new EmbedBuilder().setColor(ROSA_RV).setTitle(`🎫 Ticket ${num} aberto`).setDescription(linhas.join("\n"))] });
+    embeds: [new EmbedBuilder().setColor(ROSA_RV).setTitle(`🎫 Ticket ${num} aberto`).setDescription(linhas.join("\n"))], components: tel ? [new ActionRowBuilder().addComponents(botaoFicha(i.user.id))] : [] });
   // Confirmação para a cliente (na tela e no privado)
   const confirma = new EmbedBuilder().setColor(VERDE).setTitle(`✅ Ticket ${num} aberto!`)
     .setDescription([`Recebemos sua mensagem sobre **${tp.nome}**. 💝`, "",
@@ -1442,16 +1450,17 @@ async function fecharTicket(chId, quem, motivo = "") {
 }
 // Horário em que a equipe é cobrada por tickets sem resposta (HORARIO_ATENDIMENTO=8-20, seg. a sáb.).
 const [H_INI, H_FIM] = String(process.env.HORARIO_ATENDIMENTO || "8-20").split("-").map(Number);
+function noExpediente(h = C.agoraSP()) { return h.diaSemana !== 0 && h.hora >= H_INI && h.hora < H_FIM; }
 async function cobrarResposta(id, t) {
   if (t.respondidoEm || t.assumido) return;
   const h = C.agoraSP();
-  if (h.diaSemana === 0 || h.hora < H_INI || h.hora >= H_FIM) return;
+  if (!noExpediente(h)) return;
   const inicioExpediente = Date.now() - ((h.hora - H_INI) * 60 + h.minuto) * 60000;
   const idade = Date.now() - Math.max(Date.parse(t.abertoEm), inicioExpediente);
   const nivel = idade > 60 * 60000 && !t.cobrado60 ? 60 : idade > 15 * 60000 && !t.cobrado15 ? 15 : 0;
   if (!nivel) return;
   t.cobrado15 = true; if (nivel === 60) t.cobrado60 = true; salvar();
-  const mencoes = [estado.cargos?.dona, estado.cargos?.admin, ...cargosEquipeExtras(guild, estado.cargos).map((r) => r.id)].filter(Boolean);
+  const mencoes = cargosDaEquipe();
   await enviar("alertas", { content: mencoes.map((x) => `<@&${x}>`).join(" "), allowedMentions: { roles: mencoes },
     embeds: [new EmbedBuilder().setColor(nivel === 60 ? VERMELHO : AMARELO)
       .setTitle(nivel === 60 ? `🚨 Ticket ${t.num} sem resposta há mais de 1 hora!` : `⏰ Ticket ${t.num} esperando resposta há 15 min`)
@@ -1613,7 +1622,7 @@ async function autocompletar(i) {
   const texto = String(foco.value || "").toLowerCase();
   let opcoes = [];
   // As sugestões trazem nomes de clientes e parcelas em aberto: só a equipe pode ver (o Discord as pede antes do comando).
-  if (!ehEquipe(i)) return i.respond([]).catch(() => {});
+  if (!(foco.name === "busca" ? ehAtendente(i) : ehFinanceiro(i))) return i.respond([]).catch(() => {});
   if (foco.name === "busca") {
     let lista = [];
     try { if (texto.length >= 2) lista = await buscarCatalogo(foco.value, 25); } catch {}
@@ -1650,6 +1659,10 @@ function embedMembro(g, m) {
       `\nPrêmio: ${C.brl(g.premio)}` + (m.resgatadoEm ? ` · 🎁 resgatou em ${C.dataBR(m.resgatadoEm)}` : "") + (m.whatsapp ? `\nWhatsApp: ${C.fone(m.whatsapp)}` : ""));
 }
 
+// /servidor montar apaga tudo: só roda em servidor ainda não montado, ou com PERMITIR_MONTAR=sim no .env do PC.
+const servidorProtegido = () => String(process.env.PERMITIR_MONTAR || "").toLowerCase() !== "sim" &&
+  (Boolean(estado.canais?.grupos) || guild.roles.cache.some((r) => r.name === "👑 Karen"));
+const MSG_PROTEGIDO = "🔒 O servidor já está montado e este comando apagaria **todos** os canais e cargos, então ele está bloqueado. Canais novos são criados sozinhos.\nPara montar do zero mesmo assim: `PERMITIR_MONTAR=sim` no .env do PC (atalho Editar variaveis) e Reiniciar.";
 async function comando(i) {
   const nome = i.commandName;
   if (nome === "ajuda") {
@@ -1687,7 +1700,12 @@ async function comando(i) {
     return i.reply(V.decorar({ embeds: [new EmbedBuilder().setColor(ROSA_RV).setAuthor({ name: m?.displayName || i.user.username, iconURL: i.user.displayAvatarURL() })
       .setDescription(r.texto.replace(/\{cliente\}/g, t ? `<@${t.user}>` : ""))], allowedMentions: { users: t ? [t.user] : [] } }));
   }
-  if (!ehEquipe(i)) return i.reply({ ...EFEMERA, content: "Esse comando é só para a equipe da Karen." });
+  const subcomando = i.options.getSubcommand(false);
+  const nivel = nome === "servidor" || nome === "anunciar" || subcomando === "novo-grupo" ? "lideranca"
+    : nome === "produto" || nome === "loja" || (nome === "revendi" && ["entregas", "estoque", "aniversarios", "sumidas"].includes(subcomando)) ? "atendente" : "financeiro";
+  if (nivel === "lideranca" && !ehEquipe(i)) return i.reply({ ...EFEMERA, content: "Esse comando é só para a Karen e Admin." });
+  if (nivel === "financeiro" && !ehFinanceiro(i)) return i.reply({ ...EFEMERA, content: "Esse comando é só para a Karen, Admin e 💰 Financeiro." });
+  if (nivel === "atendente" && !ehAtendente(i)) return i.reply({ ...EFEMERA, content: "Esse comando é só para a equipe da Karen." });
 
   if (nome === "servidor") {
     const sub = i.options.getSubcommand();
@@ -1697,6 +1715,7 @@ async function comando(i) {
       return i.editReply(r);
     }
     if (sub === "montar") {
+      if (servidorProtegido()) return i.reply({ ...EFEMERA, content: MSG_PROTEGIDO });
       const linha = new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId("srv:montar").setLabel("Sim, apagar tudo e montar").setStyle(ButtonStyle.Danger),
         new ButtonBuilder().setCustomId("srv:cancelar").setLabel("Cancelar").setStyle(ButtonStyle.Secondary));
@@ -2092,6 +2111,7 @@ async function componente(i) {
   if (tipo === "srv") {
     if (!i.memberPermissions?.has(PermissionFlagsBits.Administrator)) return i.reply({ ...EFEMERA, content: "Só o dono do servidor pode montar." });
     if (acao === "cancelar") return i.update({ content: "Cancelado. Nada foi apagado.", components: [] });
+    if (servidorProtegido()) return i.update({ content: MSG_PROTEGIDO, components: [] });
     await i.update({ content: "⏳ Montando o servidor… isso leva um ou dois minutos.", components: [] });
     const r = await montarServidor(guild, log);
     estado.canais = r.canais; estado.cargos = r.cargos; estado.threads = {}; estado.versoes = {}; estado.clientesAbertos = false; salvar();
@@ -2197,10 +2217,18 @@ async function componente(i) {
       new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("whats").setLabel("Seu WhatsApp com DDD (o mesmo da Karen)").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(20).setPlaceholder("(33) 99999-9999")));
     return i.showModal(modal);
   }
-  if (tipo === "atd" && !ehEquipe(i)) {
-    const m = await guild.members.fetch(i.user.id).catch(() => null);
-    if (!ehDaEquipe(m)) return i.reply({ ...EFEMERA, content: "Só a equipe da Karen pode puxar clientes." });
-  } else if (!ehEquipe(i)) return i.reply({ ...EFEMERA, content: "Só a equipe da Karen pode usar isso." });
+  // atd: calls · rvw: mensagens de WhatsApp · lead: formulários e pedidos do site · set: libera acesso de cliente
+  if (["atd", "rvw", "lead"].includes(tipo)) { if (!ehAtendente(i)) return i.reply({ ...EFEMERA, content: "Só a equipe da Karen pode usar isso." }); }
+  else if (tipo === "set") { if (!ehEquipe(i)) return i.reply({ ...EFEMERA, content: "Só a Karen e Admin aprovam o acesso de clientes." }); }
+  else if (!ehFinanceiro(i)) return i.reply({ ...EFEMERA, content: "Só a Karen, Admin e 💰 Financeiro podem usar isso." });
+
+  if (tipo === "ficha") {
+    const tel = estado.sets?.[acao]?.tel || estado.vinculos?.[acao], k = tel ? C.chaveTel(tel) : "";
+    if (!k) return i.reply({ ...EFEMERA, content: "Essa pessoa ainda não tem o WhatsApp ligado." });
+    const cr = clientesCrediario().find((x) => C.chaveTel(x.whatsapp) === k);
+    const meus = [...grupos.values()].flatMap((g) => (g.membros || []).filter((m) => C.chaveTel(m.whatsapp) === k).map((m) => embedMembro(g, m)));
+    return i.reply({ ...EFEMERA, content: `💳 **Crediário:** ${cr?.abertas?.length ? `${C.brl(cr.devendo)} em aberto` + (cr.atrasadas.length ? ` · ⚠️ ${cr.atrasadas.length} parcela(s) em atraso (${C.brl(cr.emAtraso)})` : " · nada em atraso") : "nada em aberto"}` + (meus.length ? "" : "\n🤝 **Consórcio:** não está em nenhum grupo"), embeds: meus.slice(0, 10) });
+  }
 
   if (tipo === "crd" || tipo === "crdc") {
     const k = tipo === "crd" ? i.values?.[0] : acao;
@@ -2415,6 +2443,20 @@ client.once(Events.ClientReady, async () => {
   else {
     const novos = await completarCanais(guild, estado, log).catch((e) => { log("canais novos: " + e.message); return {}; });
     if (Object.keys(novos).length) { estado.canais = { ...estado.canais, ...novos }; salvar(); }
+    if (estado.acessosEquipe !== 1) {
+      try {
+        estado.cargos = { ...estado.cargos, ...await completarCargos(guild, estado, log) };
+        const falhas = await aplicarAcessosEquipe(guild, estado, Object.keys(estado.tickets || {}), log);
+        if (falhas) await avisarLog(`⚠️ Não consegui ajustar o acesso de ${falhas} canal(is). Tento de novo quando o bot reiniciar.`);
+        else {
+          estado.acessosEquipe = 1;
+          const antigos = cargosEquipeExtras(guild, estado.cargos);
+          await enviar("logs", { content: "🔐 Cargos **💼 Atendente** (tickets, pedidos, entregas, estoque) e **💰 Financeiro** (também vendas, crediário e consórcio) prontos: dê às pessoas da equipe." +
+            (antigos.length ? `\n⚠️ Estes cargos criados à mão agora valem como Atendente e **não veem mais o financeiro**: ${antigos.map((r) => `**${r.name}**`).join(", ")}.` : "") });
+        }
+        salvar();
+      } catch (e) { log("acessos da equipe: " + e.message); }
+    }
     await V.aplicarIdentidade(client, guild, estado, salvar, log).catch((e) => log("identidade visual: " + e.message));
     if (estado.canais?.faleconosco) {
       await guild.channels.cache.get(estado.canais.faleconosco)?.delete("Substituído pelos tickets").catch(() => {});
@@ -2424,8 +2466,8 @@ client.once(Events.ClientReady, async () => {
       const ch = guild.channels.cache.get(estado.canais?.[k]);
       for (const ow of ch?.permissionOverwrites?.cache?.values() || []) if (ow.type === 1 && !ch.members.has(ow.id)) await ch.permissionOverwrites.delete(ow.id).catch(() => {});
     }
-    if (estado.permClientes !== 3 && estado.cargos?.cliente) {
-      await alternarAreaClientes(guild, estado, Boolean(estado.clientesAbertos)).then(() => { estado.permClientes = 3; salvar(); }).catch((e) => log("permissões da área das clientes: " + e.message));
+    if (estado.permClientes !== 4 && estado.cargos?.cliente) {
+      await alternarAreaClientes(guild, estado, Boolean(estado.clientesAbertos)).then(() => { estado.permClientes = 4; salvar(); }).catch((e) => log("permissões da área das clientes: " + e.message));
     }
     if (estado.ordemCategorias !== 4) {
       try {
@@ -2447,6 +2489,12 @@ client.once(Events.ClientReady, async () => {
   for (const t of Object.values(estado.tickets || {})) if (t.callId) { if (guild.channels.cache.get(t.callId)) agendarLimpezaCall(t.callId); else t.callId = ""; }
   await ciclo();
   setInterval(ciclo, INTERVALO);
+  // Monitor externo (ex.: healthchecks.io): se este sinal parar de chegar, ele avisa. Só o PC principal chega aqui.
+  if (/^https:\/\//.test(process.env.MONITOR_URL || "")) {
+    const sinal = () => client.isReady() && fetch(process.env.MONITOR_URL, { signal: AbortSignal.timeout(15000) }).then((r) => { if (!r.ok) log("monitor externo: " + r.status); }).catch((e) => log("monitor externo: " + e.message));
+    sinal(); setInterval(sinal, 60000);
+    log("monitor externo ligado");
+  }
 });
 
 // ---------------------------------------------------------------- convite permanente + widget (página italoinfotec.com.br/karen/discord)
