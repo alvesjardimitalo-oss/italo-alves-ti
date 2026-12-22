@@ -152,7 +152,8 @@ Se não achar, o pedido também vai para #alertas, com **Aprovar**, **Corrigir W
 grupo terminou → tira o cargo do grupo, apaga o cargo e o apelido volta a [CLIENTE]. Grupos vêm do painel do consórcio e das
 etiquetas "Consorcio G… a <mês> <ano>" do Revendi. `/servidor vincular` também faz o set.
 
-**Fidelização:** 💳 **lembrete de parcela por mensagem (DM)** 2 dias antes do vencimento, para quem tem set e não pagou o mês
+**Fidelização:** 💳 **lembrete de parcela por mensagem (DM)** 2 dias antes do vencimento, para quem tem set e não pagou o mês,
+com o **Pix copia e cola** no valor da parcela (chave de *Loja da Karen › Configurações*; a baixa continua com a equipe)
 (botão "Não quero lembretes") · ⭐ **avaliação** de 1 a 5 enviada por DM quando o ticket fecha (nota em 🗂️ tickets-fechados,
 média no 📈 desempenho) · 🔔 **Me avise quando chegar** na vitrine (produtos esgotados que já venderam): DM com "Quero este"
 quando voltam ao estoque · 💎 **pontos e níveis**: R$ 1 comprado nos últimos 12 meses = 1 ponto; cargos 🥉 Bronze (300),

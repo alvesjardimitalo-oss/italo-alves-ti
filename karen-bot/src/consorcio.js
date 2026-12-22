@@ -1,4 +1,5 @@
 // Regras do consórcio — as mesmas do painel (assets/js/views/consorcios.js), no fuso de São Paulo.
+import { pixPayload } from "./pix.js";
 const FUSO = "America/Sao_Paulo";
 const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 const CURTO = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
@@ -114,3 +115,8 @@ export function gruposPublicos(lista) {
     situacao: situacao(g), vagas: Number(g.vagas) || 0, ocupadas: (g.membros || []).length,
   })).filter((g) => g.codigo);
 }
+
+/** Pix copia e cola da parcela, com a chave da loja (painel › Loja da Karen › Configurações). Sem chave: null. */
+export const pixDaParcela = (cfg, g, ym) => (cfg?.sacolasPixChave && Number(g.valorParcela) > 0
+  ? pixPayload({ chave: cfg.sacolasPixChave, nome: cfg.sacolasPixNome, cidade: cfg.sacolasPixCidade, valor: Number(g.valorParcela), txid: g.codigo + ym })
+  : null);

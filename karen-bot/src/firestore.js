@@ -1,7 +1,7 @@
 // Acesso ao Firestore do projeto high-os pela API REST, com a conta de serviço do .env.
 // Mesmo método do bot do High OS (sem dependências extras). A conta de serviço ignora as
 // regras do Firestore, então este arquivo só toca em ti/base/leads, ti/base/consorcios e
-// ti/base/botKaren.
+// ti/base/botKaren (e lê a chave Pix da loja em ti/base/meta/config).
 import { createSign } from "node:crypto";
 
 const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || "high-os";
