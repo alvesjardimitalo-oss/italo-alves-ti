@@ -24,6 +24,9 @@ Bot do servidor de atendimento da **Ítalo InfoTec** (italoinfotec.com.br). Ele 
 | **⏰ Cobrança de resposta** | Ticket sem resposta da equipe em 15 min → aviso na fila. Em 1 hora → alerta vermelho. |
 | **💬 Respostas prontas** | `/resposta` com textos prontos (pedir modelo, AnyDesk, pode trazer, backup, pronto para retirada, garantia...). Edite em `src/config.js`. |
 | **📊 Relatório semanal** | Segunda às 8h (ou no primeiro dia da semana em que o bot ligar) em 📊・relatorios: tickets, 1ª resposta média, nota, pedidos do site, OS em aberto e prontas para retirada. `/relatorio` gera na hora. |
+| **📦 Lembrete de retirada** | OS em *Pronto para retirada* há 3, 7 e 15 dias: o cliente ligado à OS recebe no privado, e a equipe recebe em 🔔・fila-de-atendimento a lista com o WhatsApp de cada um |
+| **🛡️ Fim da garantia** | Até 7 dias antes da data da nota de serviço, avisa o cliente ligado à OS e a equipe |
+| **💾 Backup semanal** | Tickets, avaliações, OS ligadas e configurações, num arquivo em 📁・logs-tickets. As OS e os clientes ficam no backup do sistema |
 | **🧹 Lembrete de preventiva** | 6 meses depois de um ticket de manutenção, o cliente recebe no privado o convite para limpeza e pasta térmica. |
 | **Inatividade** | Ticket parado por 24h recebe um aviso; sem resposta em mais 24h, fecha sozinho. **Não fecha** se a última mensagem foi do cliente (cobra a equipe) nem com a OS ainda em aberto |
 | **🔗 Convite** | O `/setup` cria um convite permanente, publica em 🔗・convite e liga o widget do servidor — a página **italoinfotec.com.br/discord** pega o link sozinha. `/convite` mostra o link. |
