@@ -38,6 +38,7 @@ function Ok([string]$t){ Write-Host "  ✔ $t" -ForegroundColor Green }
 function Aviso([string]$t){ Write-Host "  ! $t" -ForegroundColor Yellow }
 function Falha([string]$t){ Write-Host "  ✖ $t" -ForegroundColor Red; throw $t }
 function Atualizar-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User') }
+function Versao-Node { if ((Get-Command node -ErrorAction SilentlyContinue) -and ((& node -v) -match '^v(\d+)')) { [int]$Matches[1] } else { 0 } }
 function Checar([string]$msg){ if ($LASTEXITCODE -ne 0) { Falha $msg } }
 function Instalar([string]$id, [string]$nome) {
   Write-Host "  instalando $nome..."
@@ -52,15 +53,13 @@ New-Item -ItemType Directory -Force -Path $Base, $Logs | Out-Null
 # ---------------------------------------------------------------------------
 Passo '1/5 Programas (Node.js e Git)'
 Atualizar-Path
-$nodeOk = $false
-if (Get-Command node -ErrorAction SilentlyContinue) { $nodeOk = [int]((& node -p 'process.versions.node.split(".")[0]')) -ge 22 }
+$nodeOk = (Versao-Node) -ge 22
 if (-not $nodeOk) {
   if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Falha 'winget não encontrado. Atualize o "Instalador de Aplicativo" pela Microsoft Store e tente de novo.' }
   Instalar 'OpenJS.NodeJS.LTS' 'Node.js'
 }
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Instalar 'Git.Git' 'Git' }
-$v = if (Get-Command node -ErrorAction SilentlyContinue) { [int](& node -p 'process.versions.node.split(".")[0]') } else { 0 }
-if ($v -lt 22) { Falha 'O Node.js 22 ou mais novo não ficou disponível. Feche o Terminal, abra de novo como Administrador e rode o comando outra vez.' }
+if ((Versao-Node) -lt 22) { Falha 'O Node.js 22 ou mais novo não ficou disponível. Feche o Terminal, abra de novo como Administrador e rode o comando outra vez.' }
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Falha 'O Git não ficou disponível. Feche o Terminal, abra de novo como Administrador e rode o comando outra vez.' }
 Ok ("Node " + (& node -v) + " e " + (& git --version) + ".")
 

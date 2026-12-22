@@ -38,6 +38,7 @@ function Ok([string]$t){ Write-Host "  ✔ $t" -ForegroundColor Green }
 function Aviso([string]$t){ Write-Host "  ! $t" -ForegroundColor Yellow }
 function Falha([string]$t){ Write-Host "  ✖ $t" -ForegroundColor Red; throw $t }
 function Atualizar-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User') }
+function Versao-Node { if ((Get-Command node -ErrorAction SilentlyContinue) -and ((& node -v) -match '^v(\d+)')) { [int]$Matches[1] } else { 0 } }
 function Checar([string]$msg){ if ($LASTEXITCODE -ne 0) { Falha $msg } }
 function Instalar([string]$id, [string]$nome) {
   Write-Host "  instalando $nome..."
@@ -52,8 +53,7 @@ New-Item -ItemType Directory -Force -Path $Base, $Dados, $Logs | Out-Null
 # ---------------------------------------------------------------------------
 Passo '1/5 Programas (Node.js e Git)'
 Atualizar-Path
-$nodeOk = $false
-if (Get-Command node -ErrorAction SilentlyContinue) { $nodeOk = [int]((& node -p 'process.versions.node.split(".")[0]')) -ge 20 }
+$nodeOk = (Versao-Node) -ge 20
 if (-not $nodeOk) {
   if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Falha 'winget não encontrado. Atualize o "Instalador de Aplicativo" pela Microsoft Store e tente de novo.' }
   Instalar 'OpenJS.NodeJS.LTS' 'Node.js'
