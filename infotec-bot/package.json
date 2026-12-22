@@ -1,0 +1,18 @@
+{
+  "name": "bot-italoinfotec",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Bot do Discord da Ítalo InfoTec — tickets, calls com fila, diagnóstico, OS, avaliações e revezamento entre dois PCs",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "check": "node --check src/index.js && node --check src/failover.js && node --check src/bot.js && node -e \"require('./src/bot')\"",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "discord.js": "^14.28.1",
+    "dotenv": "^16.4.5",
+    "firebase-admin": "^14.7.0"
+  }
+}

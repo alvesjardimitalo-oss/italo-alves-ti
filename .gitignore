@@ -17,3 +17,7 @@ __pycache__/
 
 # Bot do Discord da Karen: só o package.json (a chave do Firebase fica no .env do PC)
 !karen-bot/package.json
+
+# Bot do Discord da Ítalo InfoTec: só os arquivos de pacote (a chave do Firebase fica só nos PCs)
+!infotec-bot/package.json
+!infotec-bot/package-lock.json
