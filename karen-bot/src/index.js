@@ -948,17 +948,21 @@ function embedAnalise() {
     `🎁 Prêmios contratados e não retirados: ${C.brl(a.premiosPendentes)}, uns ${C.brl(a.custoPendente)} em produtos.`,
     a.caixaEsperado === null ? "" : `🏦 Pelos lançamentos 2026 deveria ter deixado **${C.brl(a.caixaEsperado)}** em conta. Menos que isso é retirada ou despesa não lançada.`,
   ].filter(Boolean).join("\n"));
-  if (a.meses) e.addFields({ name: "📆 Caixa previsto (sem vendas novas)", value: a.meses.map((m, n) => `${m.saldo < 0 ? "🔴" : "🟢"} **${n ? mes(m.ym) : "até o fim de " + mes(m.ym)}**: entra ${C.brl(m.consorcio + m.avulsas)} · boletos ${C.brl(m.sai)}${m.premios ? ` · prêmio ${C.brl(m.premios)}` : ""} · **${C.brl(m.saldo)}**`).join("\n") });
+  if (a.meses) {
+    const prox = a.meses[1];
+    e.addFields({ name: "📆 Caixa previsto (com as vendas no ritmo atual)", value: curto(a.meses.map((m, n) => `${m.saldo < 0 ? "🔴" : "🟢"} **${n ? mes(m.ym) : "até o fim de " + mes(m.ym)}**: a receber ${C.brl(m.consorcio + m.avulsas)} · boletos ${C.brl(m.sai)}${m.premios ? ` · prêmio ${C.brl(m.premios)}` : ""}${m.vendas ? ` · sobra das vendas ${C.brl(m.vendas)}` : ""} · **${C.brl(m.saldo)}**`).join("\n"), 1024) });
+    if (prox.consorcio) e.addFields({ name: `🤝 O consórcio se paga? (${mes(prox.ym)})`, value: `Entram ${C.brl(prox.consorcio)} e o prêmio custa ${C.brl(prox.premios)}: ${prox.consorcio >= prox.premios ? "✅ sobram" : "⚠️ faltam"} **${C.brl(Math.abs(prox.consorcio - prox.premios))}**.\nVendas: média de ${C.brl(a.ritmo)} por mês, sobram ${C.brl(a.sobraVendas)}.` });
+  }
   if (a.proximos.length) {
     const g = [...new Set(a.proximos.map((p) => p.codigo))].map((cod) => { const l = a.proximos.filter((p) => p.codigo === cod); return `**${cod}** (${l.map((p) => mes(p.ym)).join(", ")}): ${l[0].faltam.map((n) => C.primeiroNome(n)).join(", ")}`; });
     e.addFields({ name: "🎁 Ainda vão ser contempladas (1 por mês em cada grupo)", value: curto(g.join("\n"), 1024) });
   }
-  const ruins = (a.meses || []).filter((m) => m.saldo < 0), limite = C.somarMes(C.mesAtual(), 3);
+  const limite = C.somarMes(C.mesAtual(), 3);
   const fazer = [
     a.pagarVencido ? `Pagar ${C.brl(a.pagarVencido)} vencidos com fornecedores.` : "",
     a.vencido ? `Cobrar ${C.brl(a.vencido)} de ${a.atrasados} parcela(s) vencida(s).` : "",
     a.ultimaCota && a.ultimaCota <= limite ? `Abrir um grupo novo: o consórcio para de entrar depois de ${C.rotuloMes(a.ultimaCota, true)}.` : "",
-    ruins.length ? `Guardar dinheiro para ${ruins.map((m) => mes(m.ym)).join(", ")}: faltam ${C.brl(-ruins.reduce((t, m) => t + m.saldo, 0))}.` : "",
+    a.faltaMeses ? `Deixar ${C.brl(a.faltaMeses)} em conta para os boletos dos próximos meses` + (a.caixaEsperado === null ? "." : a.caixaEsperado >= a.faltaMeses ? `; os ${C.brl(a.caixaEsperado)} que 2026 deveria ter deixado cobrem.` : `; os ${C.brl(a.caixaEsperado)} que 2026 deveria ter deixado não cobrem.`) : "",
     a.proximos.length ? `Pedir já a lista de desejos (3 a 5 opções) de quem falta ser contemplada, para o produto chegar a tempo.` : "",
     a.risco ? `Cobrar ${C.brl(a.risco)} de quem já foi contemplada e atrasou a parcela.` : "",
     a.qtd3 && a.margem3 < 25 ? `Subir a margem das vendas avulsas: ${a.margem3}% nos últimos 3 meses (mínimo sugerido: 25%).` : "",

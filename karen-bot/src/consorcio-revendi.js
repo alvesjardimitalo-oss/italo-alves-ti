@@ -274,14 +274,21 @@ export function analise(vendas, d, produtos, hoje, clientes = clientesDasCotas(v
   const retirou = (c) => resgates.some((v) => chaveCliente(v) === chaveCliente(c) && v.data >= c.data);
   const cotaDe = new Map(cotas.map((c) => [c.id, c])), risco = soma(abertos.filter((r) => r.venc < hoje && cotaDe.has(r.venda) && retirou(cotaDe.get(r.venda))), (r) => r.valor);
   const proximos = proximosPremios(vendas, d.recebimentos, d.cotas, hoje, clientes);
-  for (const m of meses) { m.premios = r2(soma(proximos.filter((p) => p.ym === m.ym), (p) => p.valor) * razao); m.saldo = r2(m.saldo - m.premios); }
+  // As compras são uma só (consórcio + vendas), então a previsão também conta as vendas dos próximos meses, no ritmo dos
+  // últimos 6: entra o valor da venda e sai o custo do produto. No mês atual não soma, para não contar duas vezes.
+  const inicio6 = C.somarMes(ym, -5) + "-01", custos = custosConhecidos(vendas, produtos), ult6 = normais.filter((v) => v.data >= inicio6);
+  const ritmo = r2(soma(ult6, (v) => v.valor) / 6), sobraVendas = r2((soma(ult6, (v) => v.valor) - soma(ult6, (v) => custoReal(v, custos, razao).custo)) / 6);
+  meses.forEach((m, n) => {
+    m.premios = r2(soma(proximos.filter((p) => p.ym === m.ym), (p) => p.valor) * razao); m.vendas = n ? sobraVendas : 0;
+    m.saldo = r2(m.saldo - m.premios + m.vendas);
+  });
   const ultimaCota = abertos.filter((r) => idsCota.has(r.venda)).map((r) => r.venc.slice(0, 7)).sort().at(-1) || "";
   const mes3 = C.somarMes(ym, -2) + "-01", rec = normais.filter((v) => v.data >= mes3), margem = (l) => { const t = soma(l, (v) => v.valor); return t ? Math.round((soma(l, (v) => v.lucro) / t) * 100) : 0; };
   const totRec = soma(recebido, (r) => r.valor);
   return { razao, vendido, lucro, margemReal: lucro === null || !vendido ? 0 : Math.round((lucro / vendido) * 100), lucroRevendi: soma(vendas, (v) => v.lucro), premiosPendentes: pendente, custoPendente: r2(pendente * razao),
     parteConsorcio: totRec ? Math.round((soma(recebido.filter((r) => idsCota.has(r.venda)), (r) => r.valor) / totRec) * 100) : 0,
     caixaEsperado: d.despesas ? r2(soma(recebido.filter((r) => r.pago >= INICIO_ABERTO), (r) => r.valor) - soma(d.despesas.filter((x) => x.pago >= INICIO_ABERTO), (x) => x.valor)) : null,
-    meses: d.despesas ? meses : null, proximos, risco, ultimaCota, margem3: margem(rec), qtd3: rec.length,
+    meses: d.despesas ? meses : null, ritmo, sobraVendas, faltaMeses: Math.max(0, -Math.min(0, ...meses.map((_, n) => r2(soma(meses.slice(0, n + 1), (x) => x.saldo))))), proximos, risco, ultimaCota, margem3: margem(rec), qtd3: rec.length,
     atrasados: abertos.filter((r) => r.valor > 0 && r.venc < hoje).length, vencido: soma(abertos.filter((r) => r.venc < hoje), (r) => r.valor), pagarVencido: soma(pagar.filter((x) => x.venc < hoje), (x) => x.valor),
     abaixoCusto: rec.filter((v) => v.lucro < -0.01), antigo,
     custoEstranho: produtos.filter((p) => p.unidades > 0 && p.preco > 0 && p.custo > p.preco * 1.2) };
