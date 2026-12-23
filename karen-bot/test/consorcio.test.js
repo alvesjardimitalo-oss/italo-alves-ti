@@ -59,3 +59,10 @@ test("grupo encerrado com dívida continua entre os devedores", async () => {
   const g = { codigo: "G1", inicio: "2025-01", parcelas: 2, valorParcela: 50, membros: [{ nome: "Ana", pagos: { "2025-01": "x" } }, { nome: "Bia", pagos: { "2025-01": "x", "2025-02": "x" } }] };
   assert.deepEqual(C.devedores([g, { codigo: "G9", inicio: "2099-01", parcelas: 2, membros: [{ nome: "Z" }] }]).map((d) => d.m.nome + d.r.atrasadas), ["Ana2025-02"]);
 });
+
+test("baixa pelo menu vale só para o mês mostrado; baixa nova e desfeita são percebidas", async () => {
+  const C = await import("../src/consorcio.js");
+  assert.deepEqual(C.lerOpcaoBaixa(C.opcaoBaixa("m1", "2026-12")), { membroId: "m1", ym: "2026-12" });
+  assert.deepEqual(C.lerOpcaoBaixa("m1"), { membroId: "m1", ym: "" });
+  assert.deepEqual(C.mudancasDeBaixa(["2026-11", "2026-12"], ["2026-12", "2027-01"]), { novos: ["2027-01"], desfeitos: ["2026-11"] });
+});

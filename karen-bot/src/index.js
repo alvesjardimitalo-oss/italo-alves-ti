@@ -301,7 +301,7 @@ function embedGrupo(g) {
   return e;
 }
 function menuMembros(prefixo, g, lista, placeholder, sufixo = "") {
-  const opcoes = lista.slice(0, 25).map(({ m, descricao }) => ({ label: curto(m.nome, 100), value: m.id, description: curto(descricao, 100) }));
+  const opcoes = lista.slice(0, 25).map(({ m, descricao, ym }) => ({ label: curto(m.nome, 100), value: prefixo === "baixa" || prefixo.startsWith("comp:m") ? C.opcaoBaixa(m.id, ym) : m.id, description: curto(descricao, 100) }));
   if (!opcoes.length) return null;
   return new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`${prefixo}:${g.id}${sufixo}`).setPlaceholder(placeholder).addOptions(opcoes));
 }
@@ -313,7 +313,7 @@ function componentesGrupo(g) {
   if (C.situacao(g) !== "formando") {
     const abertos = (g.membros || []).map((m) => ({ m, x: C.resumoMembro(g, m) })).filter(({ x }) => x.abertas.length)
       .sort((a, b) => b.x.atrasadas.length - a.x.atrasadas.length || String(a.m.nome).localeCompare(String(b.m.nome), "pt-BR"))
-      .map(({ m, x }) => ({ m, descricao: `Próxima: ${C.rotuloMes(x.atrasadas[0] || x.abertas[0], true)}${x.atrasadas.length ? " · " + x.atrasadas.length + " atrasada(s)" : ""}` }));
+      .map(({ m, x }) => ({ m, ym: x.atrasadas[0] || x.abertas[0], descricao: `Próxima: ${C.rotuloMes(x.atrasadas[0] || x.abertas[0], true)}${x.atrasadas.length ? " · " + x.atrasadas.length + " atrasada(s)" : ""}` }));
     const menu = menuMembros("baixa", g, abertos, "✅ Dar baixa na parcela de…");
     if (menu) linhas.push(menu);
   }
@@ -436,7 +436,8 @@ async function verificarGrupos() {
     if (antes) {
       for (const m of g.membros || []) {
         const a = antes[m.id] || { pagos: [], resgate: "" };
-        const novos = agora[m.id].pagos.filter((ym) => !a.pagos.includes(ym));
+        const { novos, desfeitos } = C.mudancasDeBaixa(a.pagos, agora[m.id].pagos);
+        if (desfeitos.length) await enviar("pagamentos", { content: `↩️ Baixa desfeita: **${m.nome}** · ${g.codigo} · ${desfeitos.map((ym) => C.rotuloMes(ym, true)).join(", ")}` });
         if (novos.length) {
           const x = C.resumoMembro(g, m);
           await enviar("pagamentos", { content: `✅ **${m.nome}** · ${g.codigo} · ${novos.map((ym) => C.rotuloMes(ym, true)).join(", ")} · ${x.pagas}/${x.total} pagas` + (g.atualizadoPor === "bot-discord" ? "" : " _(pelo painel)_") });
@@ -454,6 +455,7 @@ async function verificarGrupos() {
     estado.vistos[g.id] = agora;
     try { await atualizarTopico(g); estado.versoes[g.id] = versao; } catch (e) { log(`tópico do ${g.codigo}: ${e.message}`); }
     await atualizarCobranca(g);
+    await atualizarLembrete(g);
   }
   for (const id of Object.keys(estado.threads)) {
     if (!grupos.has(id)) {
@@ -533,7 +535,7 @@ function conteudoCobranca(g) {
   if (!r.comAtraso.length) {
     return { content: "", embeds: [new EmbedBuilder().setColor(VERDE).setTitle(`🎉 ${g.codigo}: ninguém em atraso`).setDescription(`Todo mundo pagou até ${C.rotuloMes(C.mesAtual(), true)}.`).setFooter({ text: "Atualizado " + hora })], components: [] };
   }
-  const lista = r.comAtraso.sort((a, b) => b.r.atrasadas.length - a.r.atrasadas.length).map(({ m, r: x }) => ({ m, descricao: `${x.atrasadas.length} atrasada(s) · ${x.atrasadas.map((ym) => C.rotuloMes(ym)).join(", ")} · ${C.brl(x.atrasadas.length * g.valorParcela)}` }));
+  const lista = r.comAtraso.sort((a, b) => b.r.atrasadas.length - a.r.atrasadas.length).map(({ m, r: x }) => ({ m, ym: x.atrasadas[0], descricao: `${x.atrasadas.length} atrasada(s) · ${x.atrasadas.map((ym) => C.rotuloMes(ym)).join(", ")} · ${C.brl(x.atrasadas.length * g.valorParcela)}` }));
   const e = new EmbedBuilder().setColor(VERMELHO).setTitle(`📲 Cobranças do ${g.codigo} · vence dia ${g.vencimento || 10}`)
     .setDescription(curto(lista.map(({ m, descricao }) => `• **${m.nome}** · ${descricao}`).join("\n"), 4000))
     .setFooter({ text: `Atualiza sozinho quando alguém paga · ${hora}` });
@@ -561,14 +563,33 @@ async function atualizarCobranca(g) {
   await msg.edit(conteudoCobranca(g)).catch((e) => log("cobrança do " + g.codigo + ": " + e.message));
 }
 
-async function lembreteVencimento(g, ym) {
+function conteudoLembrete(g, ym) {
   const faltam = (g.membros || []).filter((m) => !m.pagos?.[ym]);
-  if (!faltam.length) return;
+  if (!faltam.length) return { embeds: [new EmbedBuilder().setColor(VERDE).setTitle(`🎉 ${g.codigo}: todo mundo pagou ${C.rotuloMes(ym, true)}`)], components: [] };
   const lista = faltam.map((m) => ({ m, descricao: m.whatsapp ? C.fone(m.whatsapp) : "sem WhatsApp" }));
   const e = new EmbedBuilder().setColor(AMARELO).setTitle(`⏰ ${g.codigo}: parcela de ${C.rotuloMes(ym, true)} vence dia ${g.vencimento || 10}`)
     .setDescription(curto(`Ainda não pagaram (${faltam.length}):\n` + faltam.map((m) => `• ${m.nome}`).join("\n"), 4000))
     .setFooter({ text: "Escolha no menu para abrir o WhatsApp com o lembrete pronto." });
-  await enviar("cobrancas", { embeds: [e], components: [menuMembros("lem", g, lista, "📲 Lembrar no WhatsApp…", ":" + ym)].filter(Boolean) });
+  return { embeds: [e], components: [menuMembros("lem", g, lista, "📲 Lembrar no WhatsApp…", ":" + ym)].filter(Boolean) };
+}
+async function lembreteVencimento(g, ym) {
+  if (!(g.membros || []).some((m) => !m.pagos?.[ym])) return;
+  const msg = await enviar("cobrancas", conteudoLembrete(g, ym));
+  if (msg) { estado.lembreteMsg = { ...(estado.lembreteMsg || {}), [g.id]: { msg: msg.id, ym } }; salvar(); }
+}
+/** O lembrete já postado também acompanha as baixas: quem pagou sai da lista. */
+async function atualizarLembrete(g) {
+  let l = estado.lembreteMsg?.[g.id];
+  const c = await canal("cobrancas");
+  if (!c) return;
+  if (!l && estado.lembreteMes?.[g.id] === C.mesAtual()) { // postado pela versão anterior do bot
+    const ultimas = await c.messages.fetch({ limit: 50 }).catch(() => null);
+    const antiga = ultimas && [...ultimas.values()].find((m) => m.author?.id === client.user.id && m.embeds?.[0]?.title?.startsWith(`⏰ ${g.codigo}: parcela de ${C.rotuloMes(C.mesAtual(), true)}`));
+    if (antiga) { l = { msg: antiga.id, ym: C.mesAtual() }; estado.lembreteMsg = { ...(estado.lembreteMsg || {}), [g.id]: l }; }
+  }
+  if (!l) return;
+  try { await c.messages.edit(l.msg, V.decorar(conteudoLembrete(g, l.ym))); }
+  catch (e) { if (e.code === 10008) delete estado.lembreteMsg[g.id]; else log("lembrete do " + g.codigo + ": " + e.message); }
 }
 
 async function avisoFimDeGrupo(g, ultimo) {
@@ -2414,7 +2435,7 @@ async function componente(i) {
       if (!g) return i.update({ content: "Grupo não encontrado.", components: [] });
       const lista = (g.membros || []).map((m) => ({ m, x: C.resumoMembro(g, m) })).filter(({ x }) => x.abertas.length)
         .sort((a2, b2) => b2.x.atrasadas.length - a2.x.atrasadas.length || String(a2.m.nome).localeCompare(String(b2.m.nome), "pt-BR"))
-        .map(({ m, x }) => ({ m, descricao: `Vai dar baixa em ${C.rotuloMes(x.atrasadas[0] || x.abertas[0], true)}` }));
+        .map(({ m, x }) => ({ m, ym: x.atrasadas[0] || x.abertas[0], descricao: `Vai dar baixa em ${C.rotuloMes(x.atrasadas[0] || x.abertas[0], true)}` }));
       const menu = menuMembros(`comp:m:${a}`, g, lista, `De quem é? (${g.codigo})`);
       return i.update({ content: menu ? `Grupo **${g.codigo}**. De quem é o comprovante?` : `Ninguém do ${g.codigo} tem parcela em aberto.`, components: menu ? [menu] : [] });
     }
@@ -2422,7 +2443,7 @@ async function componente(i) {
       // customId: comp:m:<mensagem>:<grupo>
       const [, , msgId, grupoId] = i.customId.split(":");
       await i.deferUpdate();
-      const r = await darBaixa(grupoId, i.values?.[0], "");
+      const op = C.lerOpcaoBaixa(i.values?.[0]), r = await darBaixa(grupoId, op.membroId, op.ym);
       const resp = respostaBaixa(r, false);
       await i.editReply({ content: resp.content, components: [] });
       const c = await canal("comprovantes");
@@ -2446,7 +2467,7 @@ async function componente(i) {
       return i.reply({ ...EFEMERA, content: `${linhaLink("📲 Abrir WhatsApp de " + m.nome, C.linkWhats(m.whatsapp, C.mensagemCobranca(g, m, C.resumoMembro(g, m).atrasadas)))}` });
     }
     await i.deferReply(EFEMERA);
-    const r = await darBaixa(grupoId, membroId, "");
+    const op = C.lerOpcaoBaixa(membroId), r = await darBaixa(grupoId, op.membroId, op.ym);
     await i.editReply(respostaBaixa(r, false));
     await atualizarTopico(r.g).catch(() => {});
     return;

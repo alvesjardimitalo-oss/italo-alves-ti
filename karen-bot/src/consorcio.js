@@ -111,6 +111,11 @@ export function parcelaVencendoEm(g, hojeISO, dias = 2) {
   const [ano, mes, dia] = alvo.split("-").map(Number), ym = alvo.slice(0, 7);
   return dia === diaVencimento(g, ano, mes) && mesesDo(g).includes(ym) ? ym : "";
 }
+/** Opção de menu "membro|mês": a baixa vale só para o mês mostrado, então tocar duas vezes não paga o mês seguinte. */
+export const opcaoBaixa = (id, ym) => (ym ? `${id}|${ym}` : id);
+export const lerOpcaoBaixa = (v) => { const m = String(v || "").match(/^(.*)\|(\d{4}-\d{2})$/); return m ? { membroId: m[1], ym: m[2] } : { membroId: String(v || ""), ym: "" }; };
+/** O que mudou nas baixas de um membro: { novos, desfeitos } (meses). */
+export const mudancasDeBaixa = (antes, agora) => ({ novos: agora.filter((x) => !antes.includes(x)), desfeitos: antes.filter((x) => !agora.includes(x)) });
 /** Quem deve parcela já vencida, em grupo em andamento ou encerrado: [{ g, m, r }]. */
 export const devedores = (gs) => ordenarGrupos(gs).filter((g) => situacao(g) !== "formando").flatMap((g) => resumoGrupo(g).comAtraso.map(({ m, r }) => ({ g, m, r })));
 /** Normaliza telefone para comparar (últimos 11 dígitos). */
