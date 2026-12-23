@@ -138,7 +138,7 @@ const mesDiaAniv = (v) => { const m = String(v || "").match(/^\d{4}-(\d{2})-(\d{
 export function converterProduto(p) {
   const validades = (p.units || []).filter((u) => !u.sold && u.expiration_date).map((u) => String(u.expiration_date).slice(0, 10)).sort();
   return { id: String(p.id), nome: String(p.name || "").slice(0, 80), marca: String(p.brand?.name || ""), codigo: String(p.brand_sku || ""),
-    unidades: Number(p.available_units) || 0, preco: num(p.sale_price), validade: String(p.nearest_expiration_date || validades[0] || "").slice(0, 10),
+    unidades: Number(p.available_units) || 0, preco: num(p.sale_price), custo: Math.max(0, ...(p.units || []).filter((u) => !u.sold).map((u) => num(u.purchase_price))), validade: String(p.nearest_expiration_date || validades[0] || "").slice(0, 10),
     vencendo: Boolean(p.expires_soon) };
 }
 export function converterItens(itens) {

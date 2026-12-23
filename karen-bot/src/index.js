@@ -160,6 +160,7 @@ const comandos = [
     .addSubcommand((s) => s.setName("posicao").setDescription("Posição da empresa: vendas, compras, lucro, caixa, a receber e a pagar")
       .addStringOption((o) => o.setName("periodo").setDescription("Período (em branco = mês e ano)").addChoices(
         { name: "este mês", value: "mes" }, { name: "mês passado", value: "anterior" }, { name: "este ano", value: "ano" }, { name: "desde o começo", value: "tudo" })))
+    .addSubcommand((s) => s.setName("analise").setDescription("Lucro provável, caixa dos próximos meses, riscos e o que fazer"))
     .addSubcommand((s) => s.setName("consorcio").setDescription("Confere as cotas do Revendi com os grupos do consórcio"))
     .addSubcommand((s) => s.setName("sincronizar").setDescription("Lê o Revendi agora (em vez de esperar 30 min)"))
     .addSubcommand((s) => s.setName("meta").setDescription("Define a meta de vendas do mês (aparece no painel 🌸 hoje)")
@@ -910,7 +911,7 @@ function camposResultado(titulo, x) {
   return { name: titulo, inline: false, value: curto([
     `🛍️ Vendas de produtos: **${C.brl(x.vendas.total)}** (${x.vendas.qtd}) · custo ${C.brl(x.vendas.custo)} · lucro **${C.brl(x.vendas.lucro)}**`,
     `🤝 Consórcio: recebido ${C.brl(x.cotas.recebido)}` + (x.cotas.qtd ? ` · ${x.cotas.qtd} cota(s) nova(s), ${C.brl(x.cotas.total)}` : ""),
-    x.resgates.qtd ? `🎁 Resgates: ${x.resgates.qtd} · ${C.brl(x.resgates.usado)} em prêmio · custo ${C.brl(x.resgates.custo)} · lucro ${C.brl(x.resgates.lucro)}` : "",
+    x.resgates.qtd ? `🎁 Resgates: ${x.resgates.qtd} · ${C.brl(x.resgates.usado)} em prêmio · custo ${C.brl(x.resgates.custo)}${x.resgates.semCusto ? " (estimado em parte)" : ""} · lucro ${C.brl(x.resgates.lucro)}` : "",
     x.proprias.qtd ? `🏠 Uso próprio/brindes: custo ${C.brl(x.proprias.custo)}` : "",
     `💰 **Lucro real: ${C.brl(x.lucroReal)}** · no Revendi aparece ${C.brl(x.lucroRevendi)}`,
     `📥 Compras: ${x.compras ? `**${C.brl(x.compras.total)}** (${x.compras.qtd})` : semDado}`,
@@ -933,6 +934,33 @@ function conteudoPosicao(periodos) {
     s.liquido === null ? "" : `⚖️ **Posição: ${C.brl(s.liquido)}** (a receber de vendas + estoque a custo − a pagar − prêmios; sem o dinheiro em caixa)`,
   ].filter(Boolean).join("\n") });
   return { embeds: [e.setFooter({ text: "Lucro real: a cota do consórcio só vira lucro quando o prêmio é retirado, descontado o custo dos produtos" })] };
+}
+/** 🧠 Leitura do negócio: o que os números querem dizer e o que fazer. */
+function embedAnalise() {
+  const e = new EmbedBuilder().setColor(COR).setTitle("🧠 Análise do negócio");
+  if (!posicaoRV || !temPainel()) return e.setDescription("Ainda não li os dados do Revendi. Use `/revendi sincronizar`.");
+  const a = Q.analise(painelRV.todas, posicaoRV, painelRV.produtos, CR.hojeISO(), clientesCota), mes = (x) => C.rotuloMes(x);
+  e.setDescription([
+    a.lucro === null ? "Lucro provável: não consegui ler as compras ou o estoque." : `💰 **Lucro provável desde o começo: ${C.brl(a.lucro)}** (margem ${a.margemReal}%). O Revendi mostra ${C.brl(a.lucroRevendi)} porque não desconta os prêmios.`,
+    `🤝 ${a.parteConsorcio}% do dinheiro recebido vem do consórcio` + (a.ultimaCota ? `; a última parcela já contratada é de ${C.rotuloMes(a.ultimaCota, true)}.` : "."),
+    `🎁 Prêmios contratados e não retirados: ${C.brl(a.premiosPendentes)}, uns ${C.brl(a.custoPendente)} em produtos.`,
+    a.caixaEsperado === null ? "" : `🏦 Pelos lançamentos deveria haver **${C.brl(a.caixaEsperado)}** em conta. Menos que isso é retirada ou despesa não lançada.`,
+  ].filter(Boolean).join("\n"));
+  if (a.meses) e.addFields({ name: "📆 Caixa já contratado (sem vendas novas)", value: a.meses.map((m, n) => `${m.saldo < 0 ? "🔴" : "🟢"} **${n ? mes(m.ym) : "até o fim de " + mes(m.ym)}**: entra ${C.brl(m.consorcio + m.avulsas)} · sai ${C.brl(m.sai)} · **${C.brl(m.saldo)}**`).join("\n") });
+  const ruins = (a.meses || []).filter((m) => m.saldo < 0), limite = C.somarMes(C.mesAtual(), 3);
+  const fazer = [
+    a.pagarVencido ? `Pagar ${C.brl(a.pagarVencido)} vencidos com fornecedores.` : "",
+    a.vencido ? `Cobrar ${C.brl(a.vencido)} de ${a.atrasados} parcela(s) vencida(s).` : "",
+    a.ultimaCota && a.ultimaCota <= limite ? `Abrir um grupo novo: o consórcio para de entrar depois de ${C.rotuloMes(a.ultimaCota, true)}.` : "",
+    ruins.length ? `Guardar dinheiro para ${ruins.map((m) => mes(m.ym)).join(", ")}: faltam ${C.brl(-ruins.reduce((t, m) => t + m.saldo, 0))}.` : "",
+    a.risco ? `Rever a regra de retirada: ${C.brl(a.risco)} em parcelas são de quem já levou os produtos. O prêmio custa ${Math.round(a.razao * 100)}% do valor.` : "",
+    a.qtd3 && a.margem3 < 25 ? `Subir a margem das vendas avulsas: ${a.margem3}% nos últimos 3 meses (mínimo sugerido: 25%).` : "",
+    a.abaixoCusto.length ? `Vendido abaixo do custo: ${curto(a.abaixoCusto.map((v) => `${C.primeiroNome(v.cliente)} ${C.dataBR(v.data).slice(0, 5)}`).join(", "), 200)}.` : "",
+    a.custoEstranho.length ? `Conferir o custo cadastrado: ${curto(a.custoEstranho.map((p) => p.nome).join(", "), 200)}.` : "",
+    a.semCusto ? `${a.semCusto} retirada(s) sem o custo de todos os produtos; estimei pela média.` : "",
+  ].filter(Boolean);
+  e.addFields({ name: "✅ O que fazer", value: curto(fazer.map((x, n) => `${n + 1}. ${x}`).join("\n") || "Nada urgente.", 1024) });
+  return e.setFooter({ text: "Estimativa calculada dos lançamentos do Revendi; compras de 2025 não estão lançadas lá" });
 }
 function periodoPosicao(p) {
   const hoje = CR.hojeISO(), ym = hoje.slice(0, 7), ant = C.somarMes(ym, -1);
@@ -969,7 +997,7 @@ async function rotinasRevendi(h) {
     estado.rvPainelVisto = painelRV.atualizadoEm;
     await painelEntregas().catch((e) => log("entregas: " + e.message));
     await painelEstoque().catch((e) => log("estoque: " + e.message));
-    if (posicaoRV) await painelFixo("rvDesempenho", conteudoPosicao(), ":posicao", true).catch((e) => log("posição: " + e.message));
+    if (posicaoRV) await painelFixo("rvDesempenho", { embeds: [embedAnalise(), ...conteudoPosicao().embeds] }, ":posicao", true).catch((e) => log("posição: " + e.message));
   }
   if (h.hora < 8 || h.hora >= 21) return;
   if (estado.rvAniv !== h.data) { estado.rvAniv = h.data; salvar(); await aniversariosDoDia(h.diaSemana === 1 || !estado.rvAnivSemana).catch((e) => log("aniversários: " + e.message)); estado.rvAnivSemana = true; }
@@ -2033,6 +2061,7 @@ async function comando(i) {
       return i.editReply(rel);
     }
     if (sub === "posicao") return i.reply({ ...EFEMERA, ...V.decorar(conteudoPosicao(periodoPosicao(i.options.getString("periodo")))) });
+    if (sub === "analise") return i.reply({ ...EFEMERA, ...V.decorar({ embeds: [embedAnalise()] }) });
     if (sub === "consorcio") return i.reply({ ...EFEMERA, embeds: [embedConferir()] });
     if (sub === "entregas") { await i.deferReply(EFEMERA); await painelEntregas(); return i.editReply({ content: `Painel atualizado em <#${estado.canais?.rvEntregas}>.` }); }
     if (sub === "estoque") { estado.rvFixos = { ...(estado.rvFixos || {}), rvEstoque: { ...(estado.rvFixos?.rvEstoque || {}), marca: "" } }; await i.deferReply(EFEMERA); await painelEstoque(); return i.editReply({ content: `Painel atualizado em <#${estado.canais?.rvEstoque}>.` }); }
@@ -2459,7 +2488,7 @@ async function componente(i) {
     if (acao === "estoque") return i.reply({ ...EFEMERA, ...conteudoEstoque() });
     if (acao === "entregas") return i.reply({ ...EFEMERA, ...conteudoEntregas() });
     if (acao === "aniv") return i.reply({ ...EFEMERA, embeds: [embedAniv30()] });
-    if (acao === "posicao") return i.reply({ ...EFEMERA, ...V.decorar(conteudoPosicao()) });
+    if (acao === "posicao") { const p = conteudoPosicao(); return i.reply({ ...EFEMERA, ...V.decorar({ embeds: [embedAnalise(), ...p.embeds] }) }); }
     if (acao === "crediario") return i.reply({ ...EFEMERA, embeds: [embedCrediario()] });
     if (acao === "sumidas") {
       const l = PR.paraReativar(painelRV.vendas, hoje, 60).slice(0, 25);
