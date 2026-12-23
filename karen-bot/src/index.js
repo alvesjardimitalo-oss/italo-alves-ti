@@ -981,12 +981,11 @@ function periodoPosicao(p) {
 function embedConferir() {
   const e = new EmbedBuilder().setTitle("🔎 Consórcio: Revendi × grupos");
   if (!posicaoRV || !temPainel()) return e.setColor(AMARELO).setDescription("Ainda não li os dados do Revendi. Use `/revendi sincronizar`.");
-  const x = Q.conferencia(painelRV.todas, posicaoRV, [...grupos.values()], clientesCota), grupo = Object.entries(x.porGrupo).sort().map(([g, n]) => `**${g}** ${n}`).join(" · ");
+  const x = Q.conferencia(painelRV.todas, posicaoRV, [...grupos.values()]), grupo = Object.entries(x.porGrupo).sort().map(([g, n]) => `**${g}** ${n}`).join(" · ");
   // Só aparece o que precisa de ação.
   const partes = [["Cota sem grupo: coloque a pessoa no grupo", x.semGrupo.map((c) => `${c.cliente} · ${C.brl(c.valor)} · ${c.pagas}/${c.total} pagas`)],
     ["No grupo, mas sem a cota no Revendi", x.semVenda.map((m) => `${m.nome} (${m.codigo})`)],
-    ["Paga aqui e em aberto no Revendi", x.divergentes.map((m) => `${m.nome} · ${m.codigo} · ${C.rotuloMes(m.ym, true)}`)],
-    ["Quanto do prêmio foi usado? Escreva na observação da venda", x.semValor.map((v) => `${v.cliente} · ${C.dataBR(v.data)} · estimei ${C.brl(Q.premioUsado(v))} de ${C.brl(v.cotaCliente)}`)]].filter(([, l]) => l.length);
+    ["Paga aqui e em aberto no Revendi", x.divergentes.map((m) => `${m.nome} · ${m.codigo} · ${C.rotuloMes(m.ym, true)}`)]].filter(([, l]) => l.length);
   e.setColor(partes.length ? AMARELO : VERDE).setDescription((partes.length ? "" : "✅ **Tudo certo.** Nada para resolver.\n") + `Cotas ligadas: ${grupo || "nenhuma"}`);
   for (const [nome, l] of partes) e.addFields({ name: nome, value: curto(l.map((t) => "• " + t).join("\n"), 1024) });
   return e;
