@@ -130,3 +130,10 @@ test("sorteio: uma por mês em cada grupo; quem falta e quando o prêmio pesa no
   const a = Q.analise(vendas, { recebimentos: rec, despesas: [], compras: [], estoqueCusto: 0, cotas: lig }, [], "2026-12-23");
   assert.deepEqual(a.meses.slice(0, 2).map((m) => [m.premios, m.saldo]), [[810, -810], [405, -205]]);
 });
+
+test("previsão soma as vendas do ritmo atual nos próximos meses (não no atual)", () => {
+  const venda = (id, data) => ({ id, data, cliente: "Zoe", whatsapp: "5533999990077", valor: 600, lucro: 150, desconto: 0, obs: "", itens: [{ produtoId: "p", nome: "Perfume", qtd: 1, preco: 600, custo: 450 }] });
+  const a = Q.analise([venda("1", "2026-08-10"), venda("2", "2026-12-10"), venda("3", "2026-01-10")], { recebimentos: [], despesas: [{ valor: 90, venc: "2026-12-30", pago: "" }, { valor: 100, venc: "2027-01-10", pago: "" }], compras: [], estoqueCusto: 0, cotas: [] }, [], "2026-12-23");
+  assert.equal(a.ritmo, 200); assert.equal(a.sobraVendas, 50); // 2 vendas em 6 meses; janeiro fica fora
+  assert.deepEqual(a.meses.map((m) => m.saldo), [-90, -50, 50, 50, 50]); assert.equal(a.faltaMeses, 140);
+});
