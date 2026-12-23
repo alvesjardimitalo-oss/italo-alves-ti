@@ -930,24 +930,24 @@ function conteudoPosicao(periodo) {
   const sinal = (v) => (v < 0 ? "🔴" : "🟢"), lucrou = (v) => (v < 0 ? "Prejuízo" : "Lucro");
   e.setColor(x.lucroReal < 0 ? VERMELHO : VERDE)
     .setDescription(`${sinal(x.lucroReal)} **${titulo}: ${lucrou(x.lucroReal).toLowerCase()} de ${C.brl(Math.abs(x.lucroReal))}**` + (periodo ? "" : `\n${sinal(ano.lucroReal)} ${hoje.slice(0, 4)} até agora: ${lucrou(ano.lucroReal).toLowerCase()} de ${C.brl(Math.abs(ano.lucroReal))}`))
-    .addFields({ name: `💵 Dinheiro · ${titulo}`, value: `Entrou ${C.brl(x.entrou)}\n` + (x.saiu === null ? "Não consegui ler o que saiu" : `Saiu ${C.brl(x.saiu)}\n**${x.entrou >= x.saiu ? "Sobrou" : "Faltou"} ${C.brl(Math.abs(x.entrou - x.saiu))}**`), inline: true });
-  if (!periodo) {
-    const atraso = (v) => (v ? `\n⚠️ ${C.brl(v)} em atraso` : "\n✅ Nada em atraso");
-    e.addFields({ name: "📥 Falta receber", value: `**${C.brl(s.receber.total + s.receberCotas.total)}**${atraso(s.receber.vencido + s.receberCotas.vencido)}`, inline: true },
-      { name: "📤 Falta pagar", value: s.pagar ? `**${C.brl(s.pagar.total)}**${atraso(s.pagar.vencido)}` : "Não consegui ler", inline: true });
-    const m = a.meses?.[1];
-    if (m) { const entra = m.consorcio + m.avulsas, sobra = entra - m.sai;
-      e.addFields({ name: `⏭️ ${C.rotuloMes(m.ym, true)}`, value: `Já certo: entra ${C.brl(entra)} e vencem ${C.brl(m.sai)} em boletos. **${sobra >= 0 ? "Sobra" : "Falta"} ${C.brl(Math.abs(sobra))}**, fora as vendas novas.` }); }
-    const total = valorEmpresa(s, a);
-    if (total !== null) e.addFields({ name: "💼 Se recebesse e pagasse tudo hoje", value: `${sinal(total)} ${total < 0 ? "Faltariam" : "Sobrariam"} **${C.brl(Math.abs(total))}**, contando o estoque e os prêmios a entregar.\nVale se houver **${C.brl(a.caixaEsperado)}** na conta. Confira no banco.` });
-  }
+    .addFields({ name: `🛒 Gastos · ${titulo}`, value: embedGastos(x) });
+  if (!periodo && s.pagar) {
+    const c = Q.cobertura(a, s);
+    e.addFields({ name: "💳 A receita paga a dívida?", value: `Dívida: **${C.brl(c.divida)}**${s.pagar.vencido ? ` · ⚠️ ${C.brl(s.pagar.vencido)} em atraso` : " · nada em atraso"}\nReceita certa: **${C.brl(c.receita)}** (consórcio ${C.brl(s.receberCotas.total)} + vendas ${C.brl(s.receber.total)})\n` +
+      (c.falta <= 0 ? `🟢 **Paga tudo e sobram ${C.brl(-c.falta)}.**` : c.mesesDeVenda && c.mesesDeVenda <= c.prazo ? `🟢 **Paga.** Faltam ${C.brl(c.falta)}, e as vendas novas cobrem (média de ${C.brl(a.ritmo)} por mês).` : `🔴 **Não paga.** Faltam ${C.brl(c.falta)}, mais do que as vendas novas costumam trazer até lá.`) },
+      { name: "📅 Mês a mês", value: curto(c.linhas.map((m) => `${{ sobra: "🟢", vendas: "🟡", falta: "🔴" }[m.situacao]} **${m.atual ? "Até o fim de " + C.rotuloMes(m.ym) : C.rotuloMes(m.ym, true)}**: dívida ${C.brl(m.divida)} · receita ${C.brl(m.receita)} · ` +
+        (m.sobra >= 0 ? `sobra ${C.brl(m.sobra)}` : `falta ${C.brl(-m.sobra)}` + (m.situacao === "vendas" ? " (vendas novas cobrem)" : ""))).join("\n") || "Nenhum boleto em aberto.", 1024) });
+    if (s.receber.vencido + s.receberCotas.vencido) e.addFields({ name: "⚠️ Cobrar", value: `${C.brl(s.receber.vencido + s.receberCotas.vencido)} de clientes em atraso. Já está na receita acima.` });
+  } else if (!periodo) e.addFields({ name: "💳 Dívida", value: "Não consegui ler as contas a pagar no Revendi." });
   const b = (id, label, emoji) => new ButtonBuilder().setCustomId("cen:" + id).setLabel(label).setEmoji(emoji).setStyle(ButtonStyle.Secondary);
-  return { embeds: [e.setFooter({ text: "Lucro já com o custo dos prêmios do consórcio" })], components: [new ActionRowBuilder().addComponents(b("analise", "O que fazer", "🧠"), b("detalhes", "Ver detalhes", "🔍"))] };
+  return { embeds: [e.setFooter({ text: "Receita certa = o que já foi vendido e falta receber · compras novas viram boleto novo" })], components: [new ActionRowBuilder().addComponents(b("analise", "O que fazer", "🧠"), b("detalhes", "Ver detalhes", "🔍"))] };
 }
-/** Dinheiro que deveria estar na conta + a receber + estoque − a pagar − custo dos prêmios que ela já deve. */
-function valorEmpresa(s, a) {
-  if (!s.pagar || s.estoqueCusto === null || a.caixaEsperado === null) return null;
-  return Math.round((a.caixaEsperado + s.receber.total + s.estoqueCusto - s.pagar.total - s.premios * a.razao) * 100) / 100;
+/** Controle de gastos: compras do período contra o que entrou no mesmo período. */
+function embedGastos(x) {
+  if (!x.compras) return "Não consegui ler as compras no Revendi.";
+  const dif = Math.round((x.entrou - x.compras.total) * 100) / 100;
+  return `Comprou **${C.brl(x.compras.total)}** e recebeu **${C.brl(x.entrou)}**\n` + (dif >= 0 ? `🟢 Gastou dentro do que entrou (${C.brl(dif)} a menos)` : `🟡 Comprou ${C.brl(-dif)} a mais do que entrou`) +
+    (x.saiu === null ? "" : `\nBoletos pagos: ${C.brl(x.saiu)}`);
 }
 function conteudoDetalhes(periodos) {
   const hoje = CR.hojeISO(), ym = hoje.slice(0, 7);
@@ -969,16 +969,16 @@ function conteudoDetalhes(periodos) {
 function embedAnalise() {
   const e = new EmbedBuilder().setColor(COR).setTitle("🧠 Análise do negócio");
   if (!posicaoRV || !temPainel()) return e.setDescription("Ainda não li os dados do Revendi. Use `/revendi sincronizar`.");
-  const a = Q.analise(painelRV.todas, posicaoRV, painelRV.produtos, CR.hojeISO(), clientesCota), mes = (x) => C.rotuloMes(x);
+  const h0 = CR.hojeISO(), a = Q.analise(painelRV.todas, posicaoRV, painelRV.produtos, h0, clientesCota), s0 = Q.situacaoAtual(painelRV.todas, posicaoRV, painelRV.produtos, h0, clientesCota), r0 = Q.resultado(painelRV.todas, posicaoRV, h0.slice(0, 7) + "-01", h0, clientesCota, painelRV.produtos);
+  Object.assign(a, { cobertura: s0.pagar ? Q.cobertura(a, s0) : null, comprasMes: r0.compras?.total || 0, entrouMes: r0.entrou });
+  const mes = (x) => C.rotuloMes(x);
   e.setDescription([
     a.lucro === null ? "Lucro provável: não consegui ler as compras ou o estoque." : `💰 **Lucro provável desde o começo: ${C.brl(a.lucro)}** (margem ${a.margemReal}%). O Revendi mostra ${C.brl(a.lucroRevendi)} porque não desconta os prêmios.`,
     `🤝 ${a.parteConsorcio}% do dinheiro recebido vem do consórcio` + (a.ultimaCota ? `; a última parcela já contratada é de ${C.rotuloMes(a.ultimaCota, true)}.` : "."),
     `🎁 Prêmios contratados e não retirados: ${C.brl(a.premiosPendentes)}, uns ${C.brl(a.custoPendente)} em produtos.`,
-    a.caixaEsperado === null ? "" : `🏦 Pelos lançamentos 2026 deveria ter deixado **${C.brl(a.caixaEsperado)}** em conta. Menos que isso é retirada ou despesa não lançada.`,
   ].filter(Boolean).join("\n"));
   if (a.meses) {
     const prox = a.meses[1];
-    e.addFields({ name: "📆 Caixa previsto (com as vendas no ritmo atual)", value: curto(a.meses.map((m, n) => `${m.saldo < 0 ? "🔴" : "🟢"} **${n ? mes(m.ym) : "até o fim de " + mes(m.ym)}**: a receber ${C.brl(m.consorcio + m.avulsas)} · boletos ${C.brl(m.sai)}${m.premios ? ` · prêmio ${C.brl(m.premios)}` : ""}${m.vendas ? ` · sobra das vendas ${C.brl(m.vendas)}` : ""} · **${C.brl(m.saldo)}**`).join("\n"), 1024) });
     if (prox.consorcio) e.addFields({ name: `🤝 O consórcio se paga? (${mes(prox.ym)})`, value: `Entram ${C.brl(prox.consorcio)} e o prêmio custa ${C.brl(prox.premios)}: ${prox.consorcio >= prox.premios ? "✅ sobram" : "⚠️ faltam"} **${C.brl(Math.abs(prox.consorcio - prox.premios))}**.\nVendas: média de ${C.brl(a.ritmo)} por mês, sobram ${C.brl(a.sobraVendas)}.` });
   }
   if (a.proximos.length) {
@@ -990,7 +990,8 @@ function embedAnalise() {
     a.pagarVencido ? `Pagar ${C.brl(a.pagarVencido)} vencidos com fornecedores.` : "",
     a.vencido ? `Cobrar ${C.brl(a.vencido)} de ${a.atrasados} parcela(s) vencida(s).` : "",
     a.ultimaCota && a.ultimaCota <= limite ? `Abrir um grupo novo: o consórcio para de entrar depois de ${C.rotuloMes(a.ultimaCota, true)}.` : "",
-    a.faltaMeses ? `Deixar ${C.brl(a.faltaMeses)} em conta para os boletos dos próximos meses` + (a.caixaEsperado === null ? "." : a.caixaEsperado >= a.faltaMeses ? `; os ${C.brl(a.caixaEsperado)} que 2026 deveria ter deixado cobrem.` : `; os ${C.brl(a.caixaEsperado)} que 2026 deveria ter deixado não cobrem.`) : "",
+    a.cobertura && a.cobertura.falta > 0 ? `Vender pelo menos ${C.brl(a.cobertura.falta)} além do que já está vendido, para pagar toda a dívida.` : "",
+    a.comprasMes > a.entrouMes ? `Segurar as compras: no mês foram ${C.brl(a.comprasMes)}, e entraram ${C.brl(a.entrouMes)}.` : "",
     a.proximos.length ? `Pedir já a lista de desejos (3 a 5 opções) de quem falta ser contemplada, para o produto chegar a tempo.` : "",
     a.risco ? `Cobrar ${C.brl(a.risco)} de quem já foi contemplada e atrasou a parcela.` : "",
     a.qtd3 && a.margem3 < 25 ? `Subir a margem das vendas avulsas: ${a.margem3}% nos últimos 3 meses (mínimo sugerido: 25%).` : "",
