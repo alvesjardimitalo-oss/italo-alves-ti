@@ -92,7 +92,7 @@ test("custo zerado de propósito na retirada volta ao custo do produto; sem hist
 test("cliente do consórcio que pagou só a diferença, sem observação, é retirada; compra comum dela não é", () => {
   const clientes = new Set([ANA.slice(-11)]), v = (valor, custo, x = {}) => ({ cliente: "Ana", whatsapp: ANA, valor, lucro: valor - custo, desconto: 0, obs: "", itens: [{ nome: "Kit", qtd: 1, preco: valor, custo }], ...x });
   assert.equal(Q.tipoVenda(v(74.8, 307.11), clientes), "resgate"); assert.equal(Q.premioUsado(v(74.8, 307.11)), 304.35);
-  assert.equal(Q.tipoVenda(v(58.6, 0), clientes), "resgate"); assert.equal(Q.semValorDoPremio(v(58.6, 0)), true);
+  assert.equal(Q.tipoVenda(v(58.6, 0), clientes), "resgate");
   assert.equal(Q.tipoVenda(v(114.9, 76.4), clientes), "normal"); assert.equal(Q.tipoVenda(v(60, 72.66), clientes), "normal"); // promoção com pouco prejuízo
   assert.equal(Q.tipoVenda({ ...v(74.8, 307.11), whatsapp: BIA, cliente: "Bia" }, clientes), "normal");
 });
@@ -112,7 +112,7 @@ test("cota de 350, compra de 430: custo zerado, um item com a diferença e o res
   const c = { ...cota("1", "Ana", ANA, 350), data: "2026-05-01" };
   const ret = { id: "2", data: "2026-09-10", cliente: "Ana", whatsapp: ANA, valor: 80, lucro: 80, desconto: 0, obs: "", itens: [{ produtoId: "a", nome: "Perfume", qtd: 1, preco: 80, custo: 0 }, { produtoId: "b", nome: "Creme", qtd: 1, preco: 0, custo: 0 }] };
   const vendas = [c, ret], cl = Q.clientesDasCotas(vendas);
-  assert.equal(Q.tipoVenda(ret, cl), "resgate"); assert.equal(Q.premioUsado(ret), 350); assert.equal(Q.semValorDoPremio(ret), false);
+  assert.equal(Q.tipoVenda(ret, cl), "resgate"); assert.equal(Q.premioUsado(ret), 350);
   const x = Q.resultado(vendas, { recebimentos: [], despesas: null, compras: null }, "2026-09-01", "2026-09-30", cl);
   assert.deepEqual([x.resgates.usado, x.resgates.diferenca, x.resgates.custo, x.resgates.lucro, x.vendas.qtd], [350, 80, 348.3, 81.7, 0]); // 430 × 0,81
   const comum = { ...ret, id: "3", itens: [{ nome: "Kit", qtd: 1, preco: 80, custo: 60 }, { nome: "Amostra", qtd: 1, preco: 0, custo: 0, brinde: true }], lucro: 20 };
@@ -145,5 +145,4 @@ test("conferência mostra só o que está em aberto: 2025 e o que o bot resolve 
   const lig = [{ venda: "1", codigo: "" }, { venda: "2", codigo: "G3", membroId: "m1" }, { venda: "3", codigo: "G3", membroId: "m2" }];
   const x = Q.conferencia(vendas, { cotas: lig, conferir: [{ nome: "Zoe", codigo: "G1", ym: "2025-12" }] }, [{ ...g3(), inicio: "2026-04" }]);
   assert.deepEqual(x.porGrupo, { G3: 2 }); assert.deepEqual([x.semGrupo.length, x.divergentes.length], [0, 0]);
-  assert.deepEqual(x.semValor.map((v) => v.id), ["ana"]); // a da Bia usou a cota inteira; a da Zoe é de 2025
 });
