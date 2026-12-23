@@ -16,8 +16,9 @@ import * as db from "./firestore.js";
 import * as C from "./consorcio.js";
 import { montarServidor, alternarAreaClientes, completarCanais, completarCargos, aplicarAcessosEquipe, ESTRUTURA, mapaServidor, permissoes, RE_EQUIPE, cargosEquipeExtras } from "./servidor.js";
 import * as CR from "./crediario.js";
-import { sincronizarRevendi, estadoRevendi, revendiAtivo, forcarSincronizacao, buscarCatalogo } from "./revendi.js";
+import { sincronizarRevendi, estadoRevendi, revendiAtivo, forcarSincronizacao, buscarCatalogo, abrirPainel, pegarParcelas } from "./revendi.js";
 import * as PR from "./painel-revendi.js";
+import { assinatura, lerCartoesPostados, atualizarCartoes, marcarApagadas } from "./cartoes-vendas.js";
 import * as G from "./graficos.js";
 import * as V from "./visual.js";
 import * as S from "./sets.js";
@@ -230,14 +231,24 @@ function interessados() {
   return out;
 }
 // Crediário do Revendi (ti/base/crediario), lido a cada 5 min. Vazio enquanto a integração não liga.
-let crediario = [], crediarioLido = 0, vendasPorDia = {};
+let crediario = [], crediarioLido = 0, crediarioCompleto = 0, vendasPorDia = {};
+let sinalVendas = "", sinalPainel = "";
 async function carregarCrediario(forcar = false) {
   if (!forcar && Date.now() - crediarioLido < 5 * 60000) return;
-  crediario = await db.listar("crediario");
-  try { const v = await db.obter("botKaren", "revendiVendas"); vendasPorDia = v?.dias ? JSON.parse(v.dias) : {}; } catch { vendasPorDia = {}; }
-  try {
-    const p = await db.obter("botKaren", "revendiPainel");
-    if (p?.json) { const d = JSON.parse(p.json); painelRV = { vendas: d.vendas || [], clientes: d.clientes || [], produtos: d.produtos || [], atualizadoEm: d.atualizadoEm || "" }; }
+  // Cada parcela lida conta na cota diária do Firebase (50 mil leituras no plano grátis). Só relê tudo quando a
+  // sincronização gravou algo novo (sinal em revendiVendas/revendiPainel) ou a cada 2 h, por garantia.
+  const daqui = pegarParcelas();
+  if (daqui) { crediario = daqui; crediarioCompleto = Date.now(); }
+  const v = await db.obter("botKaren", "revendiVendas"), novoV = v?.atualizadoEm || "";
+  if (v?.dias) { try { vendasPorDia = JSON.parse(v.dias); } catch {} }
+  const novoP = (await db.obterCampos("botKaren", "revendiPainel", ["atualizadoEm"]))?.atualizadoEm || "";
+  if (!daqui && (forcar || !crediarioCompleto || novoV !== sinalVendas || novoP !== sinalPainel || Date.now() - crediarioCompleto > 2 * 3600e3)) {
+    crediario = await db.listar("crediario"); crediarioCompleto = Date.now();
+  }
+  sinalVendas = novoV;
+  if (novoP !== sinalPainel || !temPainel()) try {
+    const p = await db.obter("botKaren", "revendiPainel"), d = abrirPainel(p);
+    if (d) { painelRV = { vendas: d.vendas || [], clientes: d.clientes || [], produtos: d.produtos || [], atualizadoEm: d.atualizadoEm || "" }; sinalPainel = novoP; }
   } catch (e) { log("painel do Revendi: " + e.message); }
   crediarioLido = Date.now();
 }
@@ -289,10 +300,10 @@ function embedGrupo(g) {
   if (g.obs) e.addFields({ name: "Observações", value: curto(g.obs, 1000) });
   return e;
 }
-function menuMembros(prefixo, g, lista, placeholder) {
+function menuMembros(prefixo, g, lista, placeholder, sufixo = "") {
   const opcoes = lista.slice(0, 25).map(({ m, descricao }) => ({ label: curto(m.nome, 100), value: m.id, description: curto(descricao, 100) }));
   if (!opcoes.length) return null;
-  return new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`${prefixo}:${g.id}`).setPlaceholder(placeholder).addOptions(opcoes));
+  return new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`${prefixo}:${g.id}${sufixo}`).setPlaceholder(placeholder).addOptions(opcoes));
 }
 function componentesGrupo(g) {
   const linhas = [new ActionRowBuilder().addComponents(
@@ -317,7 +328,7 @@ async function atualizarTopico(g) {
   const conteudo = { embeds: [embedGrupo(g)], components: componentesGrupo(g) };
   let thread = null;
   const id = estado.threads[g.id];
-  if (id) { try { thread = await client.channels.fetch(id); } catch { thread = null; } }
+  if (id) { try { thread = await client.channels.fetch(id); } catch (e) { if (e.code !== 10003) throw e; } } // só recria se foi apagado mesmo
   if (!thread) {
     thread = await forum.threads.create({ name: nome, autoArchiveDuration: 10080, message: conteudo });
     estado.threads[g.id] = thread.id; salvar();
@@ -386,6 +397,7 @@ function mensagemLead(l) {
   return { destino, conteudo: { embeds: [e], components: [botoes] } };
 }
 
+let leadFalhas = { id: "", n: 0 };
 async function verificarLeads() {
   // Na primeira vez, só o último dia (não inunda o Discord com a Black Friday inteira).
   const desde = estado.cursorLeads || new Date(Date.now() - 864e5).toISOString();
@@ -394,6 +406,8 @@ async function verificarLeads() {
     if (ORIGENS[l.origem] && !l.discordEm) {
       const { destino, conteudo } = mensagemLead(l);
       const msg = await enviar(destino, conteudo);
+      // O Discord falhou: não passa adiante, tenta de novo no próximo ciclo (até 5 vezes), para não perder pedido.
+      if (!msg && await canal(destino) && (leadFalhas = leadFalhas.id === l.id ? { id: l.id, n: leadFalhas.n + 1 } : { id: l.id, n: 1 }).n < 5) break;
       if (msg) {
         await db.atualizar("leads", l.id, { discordEm: new Date().toISOString() }).catch((e) => log("não marquei o lead: " + e.message));
         if (["renovacoes", "reservas", "pedidos"].includes(destino)) await enviar("alertas", { content: `🔔 Novo em <#${msg.channelId}>: **${curto(l.nome, 60)}**` });
@@ -413,7 +427,9 @@ async function verificarGrupos() {
   const lista = await db.listar("consorcios");
   grupos = new Map(lista.map((g) => [g.id, g]));
   for (const g of lista) {
-    if (estado.versoes[g.id] === g._atualizado) continue;
+    // O dia entra na versão: passou do vencimento, o grupo mostra o atraso mesmo sem ninguém mexer no painel.
+    const versao = g._atualizado + (C.situacao(g) === "andamento" ? "|" + C.agoraSP().data : "|" + C.situacao(g));
+    if (estado.versoes[g.id] === versao) continue;
     const antes = estado.vistos[g.id];
     const agora = {};
     for (const m of g.membros || []) agora[m.id] = { pagos: Object.keys(m.pagos || {}).filter((k) => m.pagos[k]), resgate: m.resgatadoEm || "" };
@@ -436,7 +452,7 @@ async function verificarGrupos() {
       }
     }
     estado.vistos[g.id] = agora;
-    try { await atualizarTopico(g); estado.versoes[g.id] = g._atualizado; } catch (e) { log(`tópico do ${g.codigo}: ${e.message}`); }
+    try { await atualizarTopico(g); estado.versoes[g.id] = versao; } catch (e) { log(`tópico do ${g.codigo}: ${e.message}`); }
     await atualizarCobranca(g);
   }
   for (const id of Object.keys(estado.threads)) {
@@ -489,6 +505,8 @@ async function resumoDoDia() {
   }
   const pendentes = [...grupos.values()].flatMap((g) => (g.membros || []).filter((m) => !m.resgatadoEm && C.resumoMembro(g, m).quitado).map((m) => `${m.nome} (${g.codigo})`));
   if (pendentes.length) e.addFields({ name: `🎁 Quitaram e ainda não resgataram (${pendentes.length})`, value: curto(pendentes.join(" · "), 1000) });
+  const antigos = C.devedores([...grupos.values()].filter((g) => C.situacao(g) === "encerrado"));
+  if (antigos.length) e.addFields({ name: `⚠️ Grupo encerrado com parcela em aberto (${antigos.length})`, value: curto(antigos.map(({ g, m, r }) => `${m.nome} (${g.codigo}) ${C.brl(r.atrasadas.length * g.valorParcela)}`).join(" · "), 1000) });
   if (formando.length) e.addFields({ name: "🟦 Próximo grupo", value: formando.map((g) => `${g.codigo}: ${(g.membros || []).length}${g.vagas ? "/" + g.vagas : ""} membros · começa ${C.rotuloMes(g.inicio, true)}`).join("\n") });
   try {
     const semana = await db.leadsDesde(new Date(Date.now() - 864e5).toISOString(), 300);
@@ -543,15 +561,14 @@ async function atualizarCobranca(g) {
   await msg.edit(conteudoCobranca(g)).catch((e) => log("cobrança do " + g.codigo + ": " + e.message));
 }
 
-async function lembreteVencimento(g) {
-  const ym = C.mesAtual();
-  const faltam = C.resumoGrupo(g).faltamNoMes;
+async function lembreteVencimento(g, ym) {
+  const faltam = (g.membros || []).filter((m) => !m.pagos?.[ym]);
   if (!faltam.length) return;
   const lista = faltam.map((m) => ({ m, descricao: m.whatsapp ? C.fone(m.whatsapp) : "sem WhatsApp" }));
   const e = new EmbedBuilder().setColor(AMARELO).setTitle(`⏰ ${g.codigo}: parcela de ${C.rotuloMes(ym, true)} vence dia ${g.vencimento || 10}`)
     .setDescription(curto(`Ainda não pagaram (${faltam.length}):\n` + faltam.map((m) => `• ${m.nome}`).join("\n"), 4000))
     .setFooter({ text: "Escolha no menu para abrir o WhatsApp com o lembrete pronto." });
-  await enviar("cobrancas", { embeds: [e], components: [menuMembros("lem", g, lista, "📲 Lembrar no WhatsApp…")].filter(Boolean) });
+  await enviar("cobrancas", { embeds: [e], components: [menuMembros("lem", g, lista, "📲 Lembrar no WhatsApp…", ":" + ym)].filter(Boolean) });
 }
 
 async function avisoFimDeGrupo(g, ultimo) {
@@ -625,18 +642,22 @@ async function backupSemanal() {
   await enviar("logs", { content: `💾 Backup semanal: ${dados.grupos.length} grupos do consórcio, ${Object.keys(estado.sets || {}).length} clientes ligadas ao WhatsApp, tickets abertos e configurações. ⚠️ Tem dados de clientes: não repasse.`, files: [arquivo] });
 }
 
-async function cobrancasCrediario() {
+/** Post das 9h. Com `editar`, refaz o post de hoje se alguém pagou (ou mudou) depois dele. */
+async function cobrancasCrediario(editar = false) {
   const clientes = clientesCrediario().filter((c) => c.abertas.some((p) => CR.venceHoje(p) || CR.atrasada(p)))
     .sort((a, b) => b.emAtraso - a.emAtraso);
-  if (!clientes.length) return;
+  const post = estado.crediarioPost;
+  if (editar ? post?.data !== CR.hojeISO() : !clientes.length) return;
   const linhas = clientes.map((c) => {
     const hoje = c.abertas.filter(CR.venceHoje), atr = c.atrasadas;
     return `• **${c.cliente}** · ` + [atr.length ? `⚠️ ${atr.length} atrasada(s) ${C.brl(c.emAtraso)}` : "", hoje.length ? `📅 vence hoje ${C.brl(hoje.reduce((t, p) => t + p.valor, 0))}` : ""].filter(Boolean).join(" · ");
   });
   const opcoes = clientes.filter((c) => c.whatsapp).slice(0, 25).map((c) => ({ label: curto(c.cliente, 100), value: curto(C.chaveTel(c.whatsapp), 100), description: curto(`Em aberto ${C.brl(c.devendo)}`, 100) }));
-  const e = new EmbedBuilder().setColor(ROXO).setTitle(`💳 Crediário de hoje · ${C.dataBR(CR.hojeISO())}`).setDescription(curto(linhas.join("\n"), 4000))
+  const e = new EmbedBuilder().setColor(ROXO).setTitle(`💳 Crediário de hoje · ${C.dataBR(CR.hojeISO())}`).setDescription(curto(linhas.join("\n"), 4000) || "✅ Tudo em dia: ninguém vence hoje nem está em atraso.")
     .setFooter({ text: "Dados do Revendi (só leitura). Dê baixa no Revendi; aqui atualiza na próxima sincronização." });
   const comp = opcoes.length ? [new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId("crd").setPlaceholder("📲 Cobrar no WhatsApp…").addOptions(opcoes))] : [];
+  const marca = createHash("sha1").update(linhas.join("\n")).digest("hex");
+  if (editar && post.marca === marca) return;
   const files = [];
   const hoje = CR.hojeISO(), semanas = Array.from({ length: 8 }, (_, n) => PR.somarDias(hoje, n * 7));
   const porSemana = semanas.map((ini) => { const fim = PR.somarDias(ini, 6); return Math.round(crediario.filter((p) => CR.aberta(p) && p.vencimento >= ini && p.vencimento <= fim).reduce((t, p) => t + (Number(p.valor) || 0), 0) * 100) / 100; });
@@ -646,7 +667,17 @@ async function cobrancasCrediario() {
       [atraso, ...porSemana], null, ["A receber"]), { altura: 380, log });
     if (png) { files.push(new AttachmentBuilder(png, { name: "crediario.png" })); e.setImage("attachment://crediario.png"); }
   }
-  await enviar(estado.canais?.crediario ? "crediario" : "cobrancas", { embeds: [e], components: comp, files });
+  const chave = estado.canais?.crediario ? "crediario" : "cobrancas";
+  if (editar) {
+    const c = await canal(chave);
+    if (!c) return;
+    try { await c.messages.edit(post.msg, V.decorar({ embeds: [e], components: comp, files, attachments: [] })); }
+    catch (err) { if (err.code !== 10008) throw err; estado.crediarioPost = null; salvar(); return; } // post apagado
+    post.marca = marca; salvar();
+    return;
+  }
+  const msg = await enviar(chave, { embeds: [e], components: comp, files });
+  if (msg) { estado.crediarioPost = { msg: msg.id, data: hoje, marca }; salvar(); }
 }
 
 // ---------------------------------------------------------------- Revendi no Discord
@@ -671,13 +702,16 @@ function embedVenda(v) {
   return e;
 }
 
+let vendasFalhas = 0;
 /** #vendas: posta cada venda nova. Na primeira vez só marca as que já existiam (não inunda o canal). */
 async function postarVendasNovas() {
   if (!temPainel() || !estado.canais?.rvVendas) return;
   const vistas = new Set(estado.rvVendasVistas || []);
+  // O limite precisa ser maior que as vendas do retrato (400 dias); com 600, vendas antigas voltariam como novas.
+  const guardar = () => { estado.rvVendasVistas = [...vistas].slice(-5000); salvar(); };
   if (!estado.rvVendasIniciado) {
     estado.rvVendasIniciado = new Date().toISOString();
-    estado.rvVendasVistas = painelRV.vendas.slice(0, 600).map((v) => v.id); salvar();
+    painelRV.vendas.forEach((v) => vistas.add(v.id)); guardar();
     const ult = painelRV.vendas.slice(0, 3).reverse();
     for (const v of ult) await enviar("rvVendas", { content: "↩️ Últimas vendas antes de ligar o canal:", embeds: [embedVenda(v)] });
     return;
@@ -686,11 +720,29 @@ async function postarVendasNovas() {
   if (!novas.length) return;
   for (const v of novas.slice(-15)) {
     const zap = v.whatsapp ? [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`rvw:ag:${v.id}`).setLabel("Agradecer no WhatsApp").setEmoji("💝").setStyle(ButtonStyle.Secondary))] : [];
-    await enviar("rvVendas", { embeds: [embedVenda(v)], components: zap });
-    vistas.add(v.id);
+    const e = embedVenda(v), msg = await enviar("rvVendas", { embeds: [e], components: zap });
+    if (msg) (estado.rvCartoes = estado.rvCartoes || {})[v.id] = [msg.id, assinatura(e)];
+    else if (++vendasFalhas < 5) return; // o Discord falhou: tenta de novo no próximo ciclo (até 5 vezes)
+    vendasFalhas = 0; vistas.add(v.id); guardar();
   }
-  novas.forEach((v) => vistas.add(v.id));
-  estado.rvVendasVistas = [...vistas].slice(-600); salvar();
+  novas.forEach((v) => vistas.add(v.id)); guardar();
+}
+
+/** #vendas: cartão já postado acompanha o Revendi (pagou, pagou em parte, entregou, mudou o valor). */
+async function atualizarVendasPostadas() {
+  const c = await canal("rvVendas");
+  if (!c) return;
+  if (!estado.rvCartoesLidos) { // primeira vez: acha os cartões que já estavam no canal
+    estado.rvCartoes = { ...(await lerCartoesPostados(c, client.user.id)), ...(estado.rvCartoes || {}) };
+    estado.rvCartoesLidos = true; salvar();
+    log(`vendas: ${Object.keys(estado.rvCartoes).length} cartão(ões) já postado(s) encontrados`);
+  }
+  const n = await atualizarCartoes({ canal: c, cartoes: estado.rvCartoes || {}, vendas: painelRV.vendas, log,
+    montar: (v) => V.decorar({ embeds: [embedVenda(v)] }) });
+  const apagadas = await marcarApagadas({ canal: c, cartoes: estado.rvCartoes || {}, vendas: painelRV.vendas, leitura: painelRV.atualizadoEm, log,
+    montar: (msg) => ({ embeds: [EmbedBuilder.from(msg.embeds[0]).setColor(V.CORES.neutro).setTitle(curto(`❌ Apagada no Revendi · ${msg.embeds[0]?.title || ""}`, 250))], components: [] }) });
+  if (n || apagadas) salvar();
+  if (n) log(`vendas: ${n} cartão(ões) atualizado(s)`);
 }
 
 /** Mensagem fixa num canal, editada quando o conteúdo muda (painéis de entregas e estoque). */
@@ -706,7 +758,10 @@ async function painelFixo(chave, conteudo, vaga = "", fixar = false) {
   void chaveCanal;
   if (atual?.marca === marca) return;
   let msg = null;
-  if (atual?.msg) { try { msg = await c.messages.fetch(atual.msg); } catch {} }
+  if (atual?.msg) {
+    try { msg = await c.messages.fetch(atual.msg); }
+    catch (e) { if (e.code !== 10008) { log(`painel ${chave}: ${e.message}`); return; } } // só cria outro se foi apagado mesmo
+  }
   try {
     if (msg) await msg.edit(conteudo); else { msg = await c.send(conteudo); if (fixar) await msg.pin().catch(() => {}); }
     estado.rvFixos[chave] = { msg: msg.id, marca }; salvar();
@@ -819,6 +874,7 @@ async function desempenhoMensal(ym) {
 async function rotinasRevendi(h) {
   if (!temPainel() || !estado.canais?.rvVendas) return;
   await postarVendasNovas().catch((e) => log("vendas: " + e.message));
+  await atualizarVendasPostadas().catch((e) => log("vendas (atualizar): " + e.message));
   if (estado.rvPainelVisto !== painelRV.atualizadoEm) {
     estado.rvPainelVisto = painelRV.atualizadoEm;
     await painelEntregas().catch((e) => log("entregas: " + e.message));
@@ -1192,7 +1248,7 @@ const GUIAS = {
   hoje: ["🌸 Painel do dia", "Uma mensagem que se atualiza sozinha: vendas de hoje e do mês, **meta** (`/revendi meta`), crediário, consórcio, entregas, aniversários e estoque. Não precisa fazer nada aqui, é só olhar."],
   resumo: ["📋 Resumo do dia", "**8h**: resumo com consórcio, crediário, vendas e o gráfico dos últimos 14 dias.\n**Dia 1**: relatório do mês do consórcio (com gráfico de quem pagou).\nMensagens com mais de 15 dias são apagadas sozinhas (os relatórios do mês ficam)."],
   alertas: ["🔔 Alertas · o que pede ação", "Aqui chega o que precisa de alguém:\n• 🔔 **cliente aguardando na call**: toque em **Puxar** (ou entre num Atendimento e use *Puxar para a minha call*)\n• 🎫 **ticket aberto**, com a ficha da cliente (💳 *Situação financeira*: só Karen, Admin e Financeiro)\n• 🌸 **pedido de set** para conferir (Aprovar / Corrigir WhatsApp / Recusar)\n• 🔔 novo formulário do site\nMensagens com mais de 7 dias somem sozinhas."],
-  rvVendas: ["💰 Vendas do Revendi", "Cada venda lançada no Revendi aparece aqui (em até 30 min): cliente, itens com foto, valor, pagamento, lucro e entrega. Botão **Agradecer no WhatsApp** abre a mensagem pronta. Fica tudo guardado."],
+  rvVendas: ["💰 Vendas do Revendi", "Cada venda lançada no Revendi aparece aqui (em até 30 min) e o cartão se atualiza quando ela paga ou recebe o pedido: cliente, itens com foto, valor, pagamento, lucro e entrega. Botão **Agradecer no WhatsApp** abre a mensagem pronta. Fica tudo guardado."],
   crediario: ["💳 Crediário", "**9h**: quem vence hoje e quem está atrasado, com gráfico do que entra nas próximas semanas e menu para **cobrar no WhatsApp** (abre a mensagem pronta). Dar baixa é no Revendi. Guarda 3 dias."],
   rvEntregas: ["🚚 Entregas", "Painel fixo com as vendas **não entregues** no Revendi e há quantos dias esperam (🟢 até 1 dia · 🟡 2-3 · 🔴 +3). Menu para combinar a entrega no WhatsApp. Marcou como entregue no Revendi? Some daqui sozinho."],
   rvEstoque: ["📦 Estoque", "Painel fixo: produtos **vencendo** em 60 dias, **esgotados que vendem** (repor) e **parados** há 90 dias (ideia de promoção/kit). Atualiza com o Revendi."],
@@ -1274,19 +1330,19 @@ async function lembretesDeParcela(h) {
   for (const [userId, set] of Object.entries(estado.sets || {})) {
     if (estado.semLembrete?.[userId]) continue;
     const k = C.chaveTel(set.tel);
-    for (const g of [...grupos.values()].filter((x) => C.situacao(x) === "andamento")) {
-      const m = (g.membros || []).find((x) => C.chaveTel(x.whatsapp) === k);
-      if (!m || m.pagos?.[h.ym]) continue;
-      const venc = S.diaVencimento(h.ym, g.vencimento);
-      if (PR.somarDias(venc, -2) !== h.data) continue;
-      const chave = `${userId}:${g.codigo}:${h.ym}`;
+    for (const g of grupos.values()) {
+      const ym = C.parcelaVencendoEm(g, h.data);
+      const m = ym && (g.membros || []).find((x) => C.chaveTel(x.whatsapp) === k);
+      if (!m || m.pagos?.[ym]) continue;
+      const venc = S.diaVencimento(ym, g.vencimento);
+      const chave = `${userId}:${g.codigo}:${ym}`;
       if (estado.lembretes[chave]) continue;
       const user = await client.users.fetch(userId).catch(() => null);
       if (!user) continue;
       chavePix ??= await db.obter("meta", "config").then((c) => c || {}).catch((e) => { log("chave Pix não lida: " + e.message); return {}; });
-      const pix = C.pixDaParcela(chavePix, g, h.ym);
+      const pix = C.pixDaParcela(chavePix, g, ym);
       const ok = await user.send(V.decorar({ embeds: [new EmbedBuilder().setColor(AMARELO).setTitle(`💳 Lembrete do consórcio ${g.codigo}`)
-        .setDescription(`Oi, ${C.primeiroNome(m.nome)}! 💝 Sua parcela de **${C.rotuloMes(h.ym, true)}** (**${C.brl(g.valorParcela)}**) vence **${C.dataBR(venc)}**.${pix ? `\n\n💠 **Pague com Pix:** copie o código da próxima mensagem e cole no app do banco, em *Pix copia e cola*. O valor já vai certo.${chavePix.sacolasPixNome ? ` Confira se aparece **${chavePix.sacolasPixNome}**.` : ""}` : ""}\n\nJá pagou? Envie o comprovante num 🎫 ticket em *Consórcio* no servidor da Karen.`)
+        .setDescription(`Oi, ${C.primeiroNome(m.nome)}! 💝 Sua parcela de **${C.rotuloMes(ym, true)}** (**${C.brl(g.valorParcela)}**) vence **${C.dataBR(venc)}**.${pix ? `\n\n💠 **Pague com Pix:** copie o código da próxima mensagem e cole no app do banco, em *Pix copia e cola*. O valor já vai certo.${chavePix.sacolasPixNome ? ` Confira se aparece **${chavePix.sacolasPixNome}**.` : ""}` : ""}\n\nJá pagou? Envie o comprovante num 🎫 ticket em *Consórcio* no servidor da Karen.`)
         .setFooter({ text: "Lembrete automático" })],
         components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("lem:off").setLabel("Não quero lembretes").setStyle(ButtonStyle.Secondary))] })).then(() => true).catch(() => false);
       // O código vai sozinho: no celular é só segurar na mensagem e copiar.
@@ -1550,19 +1606,20 @@ async function rotinas() {
       estado.crediarioDia = h.data; salvar();
       await cobrancasCrediario().catch((e) => log("crediário: " + e.message));
     }
+    else await cobrancasCrediario(true).catch((e) => log("crediário (atualizar): " + e.message));
     if (h.diaSemana === 0 && estado.backupData !== h.data) {
       estado.backupData = h.data; salvar();
       await backupSemanal().catch((e) => log("backup: " + e.message));
     }
     for (const g of grupos.values()) {
-      if (C.situacao(g) !== "andamento") continue;
       const recente = g.criadoEm && Date.now() - Date.parse(g.criadoEm) < 6 * 3600e3;
-      const vDia = C.diaVencimento(g, h.ano, h.mes);
+      const vencendo = C.parcelaVencendoEm(g, h.data);
       estado.lembreteMes = estado.lembreteMes || {}; estado.fimAviso = estado.fimAviso || {};
-      if (vDia > 2 && h.dia === vDia - 2 && estado.lembreteMes[g.id] !== h.ym && !recente) {
-        estado.lembreteMes[g.id] = h.ym; salvar();
-        await lembreteVencimento(g).catch((e) => log("lembrete: " + e.message));
+      if (vencendo && estado.lembreteMes[g.id] !== vencendo && !recente) {
+        estado.lembreteMes[g.id] = vencendo; salvar();
+        await lembreteVencimento(g, vencendo).catch((e) => log("lembrete: " + e.message));
       }
+      if (C.situacao(g) !== "andamento") continue;
       const fim = C.fimDo(g);
       if ((h.ym === fim || h.ym === C.somarMes(fim, -1)) && estado.fimAviso[g.id] !== h.ym) {
         estado.fimAviso[g.id] = h.ym; salvar();
@@ -1579,15 +1636,27 @@ async function rotinas() {
   }
 }
 
-async function ciclo() {
+/** Um ciclo por vez: dois juntos postavam a mesma venda duas vezes. `esperar`: roda de novo depois do que está em andamento. */
+let cicloAtual = null;
+async function ciclo(esperar = false) {
+  if (cicloAtual && !esperar) return;
+  while (cicloAtual) await cicloAtual;
+  cicloAtual = umCiclo().finally(() => { cicloAtual = null; });
+  return cicloAtual;
+}
+let gruposLidos = false;
+async function umCiclo() {
   if (!guild || !db.firestoreConfigurado()) return;
   try {
     await carregarRespostas().catch((e) => log("respostas: " + e.message));
     if (await sincronizarRevendi((t) => (t.startsWith("⚠️") || t.includes("voltou") ? avisarLog(t) : log(t)))) crediarioLido = 0;
     await carregarCrediario().catch((e) => log("crediário: " + e.message));
-    await verificarGrupos();
-    await verificarLeads();
-    await rotinas();
+    // Uma parte com erro não segura as outras (ex.: consórcio fora do ar não para as vendas).
+    let erro = null;
+    await verificarGrupos().then(() => { gruposLidos = true; }, (e) => { erro = e; });
+    await verificarLeads().catch((e) => { erro = erro || e; });
+    if (gruposLidos) await rotinas();
+    if (erro) throw erro;
     ultimoCiclo = new Date().toISOString(); ultimoErro = "";
     // Sinal de vida para o painel (a cada ~10 min).
     if (!ciclo.sinal || Date.now() - ciclo.sinal > 9 * 60000) {
@@ -1598,6 +1667,12 @@ async function ciclo() {
     if (ultimoErro !== e.message) await avisarLog("⚠️ Erro ao ler o painel: " + e.message);
     ultimoErro = e.message;
   }
+}
+
+/** /revendi sincronizar: espera o ciclo em andamento e lê o Revendi na hora. */
+async function sincronizarAgora() {
+  while (cicloAtual) await cicloAtual;
+  forcarSincronizacao(); await ciclo(true);
 }
 
 // ---------------------------------------------------------------- baixa de parcela
@@ -1849,7 +1924,7 @@ async function comando(i) {
     if (sub === "sincronizar") {
       if (!revendiAtivo()) return i.reply({ ...EFEMERA, content: "Este PC não tem o login do Revendi (REVENDI_EMAIL/SENHA no .env). Se o outro PC tiver, ele lê sozinho a cada 30 min." });
       await i.deferReply(EFEMERA);
-      forcarSincronizacao(); await ciclo();
+      await sincronizarAgora();
       const st = estadoRevendi();
       return i.editReply(st.ultimoErro ? `⚠️ ${st.ultimoErro}` : `✅ Revendi lido agora: ${painelRV.vendas.length} vendas, ${painelRV.clientes.length} clientes, ${painelRV.produtos.length} produtos, ${crediario.length} parcelas.`);
     }
@@ -1866,8 +1941,8 @@ async function comando(i) {
       if (lista.length) e.addFields({ name: "Vendas", value: curto(lista.map((v) => `• ${C.dataBR(v.data).slice(0, 5)} · ${curto(v.cliente, 30)} · ${C.brl(v.valor)} · ${PR.ROTULO_PAG[PR.situacaoPagamento(v)]}`).join("\n"), 1024) });
       return i.editReply(rel);
     }
-    if (sub === "entregas") { await painelEntregas(); return i.reply({ ...EFEMERA, content: `Painel atualizado em <#${estado.canais?.rvEntregas}>.` }); }
-    if (sub === "estoque") { estado.rvFixos = { ...(estado.rvFixos || {}), rvEstoque: { ...(estado.rvFixos?.rvEstoque || {}), marca: "" } }; await painelEstoque(); return i.reply({ ...EFEMERA, content: `Painel atualizado em <#${estado.canais?.rvEstoque}>.` }); }
+    if (sub === "entregas") { await i.deferReply(EFEMERA); await painelEntregas(); return i.editReply({ content: `Painel atualizado em <#${estado.canais?.rvEntregas}>.` }); }
+    if (sub === "estoque") { estado.rvFixos = { ...(estado.rvFixos || {}), rvEstoque: { ...(estado.rvFixos?.rvEstoque || {}), marca: "" } }; await i.deferReply(EFEMERA); await painelEstoque(); return i.editReply({ content: `Painel atualizado em <#${estado.canais?.rvEstoque}>.` }); }
     if (sub === "aniversarios") return i.reply({ ...EFEMERA, embeds: [embedAniv30()] });
     if (sub === "sumidas") { await i.deferReply(EFEMERA); await reativacaoSemanal(); return i.editReply(`Lista enviada em <#${estado.canais?.rvReativar}>.`); }
   }
@@ -1929,8 +2004,7 @@ async function comando(i) {
     return i.reply({ ...EFEMERA, embeds: lista.slice(0, 10).map(embedGrupo) });
   }
   if (sub === "atrasados") {
-    const lista = (g ? [g] : [...grupos.values()]).filter((x) => C.situacao(x) === "andamento");
-    const linhas = lista.flatMap((x) => C.resumoGrupo(x).comAtraso.map(({ m, r }) => `• **${x.codigo}** · ${m.nome} · ${r.atrasadas.map((ym) => C.rotuloMes(ym)).join(", ")} · ${C.brl(r.atrasadas.length * x.valorParcela)}`));
+    const linhas = C.devedores(g ? [g] : [...grupos.values()]).map(({ g: x, m, r }) => `• **${x.codigo}**${C.situacao(x) === "encerrado" ? " (encerrado)" : ""} · ${m.nome} · ${r.atrasadas.map((ym) => C.rotuloMes(ym)).join(", ")} · ${C.brl(r.atrasadas.length * x.valorParcela)}`);
     return i.reply({ ...EFEMERA, content: linhas.length ? curto("**Parcelas atrasadas**\n" + linhas.join("\n"), 1990) : "🎉 Ninguém em atraso." });
   }
   const m = g && (g.membros || []).find((x) => x.id === i.options.getString("membro") || String(x.nome).toLowerCase() === String(i.options.getString("membro")).toLowerCase());
@@ -2124,7 +2198,7 @@ async function componente(i) {
     await enviar("comandos", { embeds: [new EmbedBuilder().setColor(COR).setTitle("💝 Servidor da Karen pronto").setDescription(
       "• Dê o cargo **👑 Karen** para a Karen (Configurações do servidor › Membros).\n• Os grupos aparecem em **#grupos** em até 2 minutos.\n• Respostas do site, pedidos da loja e cobranças chegam sozinhos.\n• `/ajuda` mostra os comandos." +
       (r.preservados.length ? `\n\nMantive em 🔒 SISTEMA: ${r.preservados.join(", ")}` : ""))] });
-    estado.versoes = {}; await ciclo();
+    estado.versoes = {}; await ciclo(true);
     return;
   }
   if (tipo === "cli" && acao === "pontos") {
@@ -2301,16 +2375,16 @@ async function componente(i) {
     }
     if (acao === "grupos" || acao === "atrasados") {
       const ativos = C.ordenarGrupos([...grupos.values()]).filter((g) => C.situacao(g) !== "encerrado");
-      if (!ativos.length) return i.reply({ ...EFEMERA, content: "Nenhum grupo ativo no painel." });
+      if (acao === "grupos" && !ativos.length) return i.reply({ ...EFEMERA, content: "Nenhum grupo ativo no painel." });
       if (acao === "grupos") return i.reply({ ...EFEMERA, embeds: ativos.slice(0, 10).map((g) => embedGrupo(g)) });
-      const linhas = ativos.flatMap((g) => (g.membros || []).map((m) => ({ g, m, x: C.resumoMembro(g, m) })).filter(({ x }) => x.atrasadas.length)
-        .map(({ g, m, x }) => `• **${curto(m.nome, 40)}** · ${g.codigo} · ${x.atrasadas.length} parcela(s) · ${C.brl(x.atrasadas.length * g.valorParcela)}`));
+      const linhas = C.devedores([...grupos.values()])
+        .map(({ g, m, r: x }) => `• **${curto(m.nome, 40)}** · ${g.codigo}${C.situacao(g) === "encerrado" ? " (encerrado)" : ""} · ${x.atrasadas.length} parcela(s) · ${C.brl(x.atrasadas.length * g.valorParcela)}`);
       return i.reply({ ...EFEMERA, embeds: [new EmbedBuilder().setColor(linhas.length ? VERMELHO : VERDE).setTitle("⚠️ Consórcio em atraso").setDescription(linhas.length ? curto(linhas.join("\n"), 4000) : "Ninguém em atraso. 🎉")] });
     }
     if (acao === "sync") {
       if (!revendiAtivo()) return i.reply({ ...EFEMERA, content: "Este PC não tem o login do Revendi. O outro PC lê sozinho a cada 30 min." });
       await i.deferReply(EFEMERA);
-      forcarSincronizacao(); await ciclo();
+      await sincronizarAgora();
       const st = estadoRevendi();
       return i.editReply(st.ultimoErro ? `⚠️ ${st.ultimoErro}` : `✅ Revendi lido agora: ${painelRV.vendas.length} vendas, ${painelRV.clientes.length} clientes, ${painelRV.produtos.length} produtos.`);
     }
@@ -2331,7 +2405,7 @@ async function componente(i) {
   if (tipo === "lem" || tipo === "ren") {
     const g = grupos.get(acao); const m = g?.membros?.find((x) => x.id === i.values?.[0]);
     if (!m?.whatsapp) return i.reply({ ...EFEMERA, content: "Esse membro está sem WhatsApp no painel." });
-    const texto = tipo === "lem" ? C.mensagemLembrete(g, m, C.mesAtual()) : C.mensagemRenovacao(g, m);
+    const texto = tipo === "lem" ? C.mensagemLembrete(g, m, a || C.mesAtual()) : C.mensagemRenovacao(g, m);
     return i.reply({ ...EFEMERA, content: linhaLink("📲 Abrir WhatsApp de " + m.nome, C.linkWhats(m.whatsapp, texto)) });
   }
   if (tipo === "comp") {
@@ -2361,7 +2435,7 @@ async function componente(i) {
   if (tipo === "g" && acao === "atualizar") {
     await i.deferUpdate();
     const g = await db.obter("consorcios", a);
-    if (g) { grupos.set(g.id, g); await atualizarTopico(g); estado.versoes[g.id] = g._atualizado; salvar(); }
+    if (g) { grupos.set(g.id, g); await atualizarTopico(g); delete estado.versoes[g.id]; salvar(); }
     return;
   }
   if (tipo === "baixa" || tipo === "cob") {
@@ -2498,7 +2572,7 @@ client.once(Events.ClientReady, async () => {
   await garantirWebhookMonitor().catch((e) => log("webhook do monitor: " + e.message));
   for (const t of Object.values(estado.tickets || {})) if (t.callId) { if (guild.channels.cache.get(t.callId)) agendarLimpezaCall(t.callId); else t.callId = ""; }
   await ciclo();
-  setInterval(ciclo, INTERVALO);
+  setInterval(() => ciclo(), INTERVALO);
   // Monitor externo (ex.: healthchecks.io): se este sinal parar de chegar, ele avisa. Só o PC principal chega aqui.
   if (/^https:\/\//.test(process.env.MONITOR_URL || "")) {
     const sinal = () => client.isReady() && fetch(process.env.MONITOR_URL, { signal: AbortSignal.timeout(15000) }).then((r) => { if (!r.ok) log("monitor externo: " + r.status); }).catch((e) => log("monitor externo: " + e.message));

@@ -49,8 +49,7 @@ test("sincronização completa com a API simulada (login, parcelas, vendas)", as
   // capturar o erro e não derrubar o bot.
   const r = await R.sincronizarRevendi(() => {});
   assert.equal(r, false);
-  assert.ok(chamadas.includes("POST /api/auth/password"));
-  assert.ok(chamadas.some((c) => c.includes("/financial-v2/transactions")));
+  assert.equal(chamadas.length, 0); // sem Firebase nem chega a chamar o Revendi
   assert.match(R.estadoRevendi().ultimoErro, /FIREBASE_SERVICE_ACCOUNT_JSON/);
   void gravados; void orig;
 });
