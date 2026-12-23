@@ -948,14 +948,19 @@ function embedAnalise() {
     `🎁 Prêmios contratados e não retirados: ${C.brl(a.premiosPendentes)}, uns ${C.brl(a.custoPendente)} em produtos.`,
     a.caixaEsperado === null ? "" : `🏦 Pelos lançamentos 2026 deveria ter deixado **${C.brl(a.caixaEsperado)}** em conta. Menos que isso é retirada ou despesa não lançada.`,
   ].filter(Boolean).join("\n"));
-  if (a.meses) e.addFields({ name: "📆 Caixa já contratado (sem vendas novas)", value: a.meses.map((m, n) => `${m.saldo < 0 ? "🔴" : "🟢"} **${n ? mes(m.ym) : "até o fim de " + mes(m.ym)}**: entra ${C.brl(m.consorcio + m.avulsas)} · sai ${C.brl(m.sai)} · **${C.brl(m.saldo)}**`).join("\n") });
+  if (a.meses) e.addFields({ name: "📆 Caixa previsto (sem vendas novas)", value: a.meses.map((m, n) => `${m.saldo < 0 ? "🔴" : "🟢"} **${n ? mes(m.ym) : "até o fim de " + mes(m.ym)}**: entra ${C.brl(m.consorcio + m.avulsas)} · boletos ${C.brl(m.sai)}${m.premios ? ` · prêmio ${C.brl(m.premios)}` : ""} · **${C.brl(m.saldo)}**`).join("\n") });
+  if (a.proximos.length) {
+    const g = [...new Set(a.proximos.map((p) => p.codigo))].map((cod) => { const l = a.proximos.filter((p) => p.codigo === cod); return `**${cod}** (${l.map((p) => mes(p.ym)).join(", ")}): ${l[0].faltam.map((n) => C.primeiroNome(n)).join(", ")}`; });
+    e.addFields({ name: "🎁 Ainda vão ser contempladas (1 por mês em cada grupo)", value: curto(g.join("\n"), 1024) });
+  }
   const ruins = (a.meses || []).filter((m) => m.saldo < 0), limite = C.somarMes(C.mesAtual(), 3);
   const fazer = [
     a.pagarVencido ? `Pagar ${C.brl(a.pagarVencido)} vencidos com fornecedores.` : "",
     a.vencido ? `Cobrar ${C.brl(a.vencido)} de ${a.atrasados} parcela(s) vencida(s).` : "",
     a.ultimaCota && a.ultimaCota <= limite ? `Abrir um grupo novo: o consórcio para de entrar depois de ${C.rotuloMes(a.ultimaCota, true)}.` : "",
     ruins.length ? `Guardar dinheiro para ${ruins.map((m) => mes(m.ym)).join(", ")}: faltam ${C.brl(-ruins.reduce((t, m) => t + m.saldo, 0))}.` : "",
-    a.risco ? `Rever a regra de retirada: ${C.brl(a.risco)} em parcelas são de quem já levou os produtos. O prêmio custa ${Math.round(a.razao * 100)}% do valor.` : "",
+    a.proximos.length ? `Pedir já a lista de desejos (3 a 5 opções) de quem falta ser contemplada, para o produto chegar a tempo.` : "",
+    a.risco ? `Cobrar ${C.brl(a.risco)} de quem já foi contemplada e atrasou a parcela.` : "",
     a.qtd3 && a.margem3 < 25 ? `Subir a margem das vendas avulsas: ${a.margem3}% nos últimos 3 meses (mínimo sugerido: 25%).` : "",
     a.abaixoCusto.length ? `Vendido abaixo do custo: ${curto(a.abaixoCusto.map((v) => `${C.primeiroNome(v.cliente)} ${C.dataBR(v.data).slice(0, 5)}`).join(", "), 200)}.` : "",
     a.custoEstranho.length ? `Conferir o custo cadastrado: ${curto(a.custoEstranho.map((p) => p.nome).join(", "), 200)}.` : "",

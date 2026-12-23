@@ -129,6 +129,7 @@ export function premioUsado(v) {
   if (compra > v.valor) return r2(compra - v.valor);
   const escrito = num(obs.match(new RegExp("consor?cio (?:de )?" + N))) || num(obs.match(new RegExp(N + " (?:reais )?(?:(?:do|de) )?consor?cio"))) || num(obs.match(new RegExp("credito (?:de )?" + N)));
   if (escrito) return escrito;
+  if (v.cotaCliente && v.itens?.some((it) => it.custo === 0) && v.valor <= 1) return v.cotaCliente; // tudo zerado e nada escrito: prêmio inteiro
   if (v.valor > 1 && v.cotaCliente) return v.cotaCliente; // pagou diferença: usou a cota inteira
   const pelo = Math.max(0, r2((v.valor - v.lucro) / RAZAO_PADRAO - v.valor));
   return v.cotaCliente ? Math.min(v.cotaCliente, pelo) : pelo;
@@ -230,6 +231,28 @@ export function situacaoAtual(vendas, d, produtos, hoje, clientes = clientesDasC
     liquido: pagar && estoqueCusto !== null ? r2(receber.total + estoqueCusto - pagar.total - devido) : null };
 }
 
+/** Sorteio: cada grupo contempla uma pessoa por mês. Quem ainda não foi e em que mês o prêmio deve sair.
+ *  `ligacoes` = [{ venda, codigo }] (cotas já ligadas aos grupos). Contemplada = tem retirada depois da cota. */
+export function proximosPremios(vendas, recebimentos, ligacoes, hoje, clientes = clientesDasCotas(vendas)) {
+  const codigo = new Map((ligacoes || []).filter((l) => l.codigo).map((l) => [l.venda, l.codigo])), fim = new Map(), grupos = new Map();
+  for (const r of recebimentos || []) if (codigo.has(r.venda)) { const g = codigo.get(r.venda), m = r.venc.slice(0, 7); if (m > (fim.get(g) || "")) fim.set(g, m); }
+  const cotas = vendas.filter((v) => ehCota(v) && v.data >= INICIO_ABERTO && codigo.has(v.id)), feitas = new Set();
+  // Cada retirada ocupa a cota da pessoa com o valor mais próximo (quem tem duas cotas é contemplada em cada uma).
+  for (const r of vendas.filter((v) => tipoVenda(v, clientes) === "resgate").sort((a, b) => a.data.localeCompare(b.data))) {
+    const c = cotas.filter((x) => !feitas.has(x.id) && x.data < r.data && chaveCliente(x) === chaveCliente(r)).sort((a, b) => Math.abs(a.valor - premioUsado(r)) - Math.abs(b.valor - premioUsado(r)))[0];
+    if (c) feitas.add(c.id);
+  }
+  for (const c of cotas) if (!feitas.has(c.id)) { const g = codigo.get(c.id); if (!grupos.has(g)) grupos.set(g, []); grupos.get(g).push(c); }
+  const ym = hoje.slice(0, 7), out = [];
+  for (const [g, faltam] of grupos) {
+    const ultimo = fim.get(g) || ym;
+    // De trás para a frente: a última sai no último mês; o que não couber nos meses que restam já devia ter saído.
+    faltam.map((_, n) => C.somarMes(ultimo, -n)).forEach((m) => out.push({ ym: m < ym ? ym : m, codigo: g, valor: faltam[0].valor }));
+    out.filter((x) => x.codigo === g).forEach((x) => { x.faltam = faltam.map((c) => c.cliente); });
+  }
+  return out.sort((a, b) => a.ym.localeCompare(b.ym) || a.codigo.localeCompare(b.codigo));
+}
+
 /** Análise do negócio: lucro provável, caixa dos próximos meses, risco do consórcio e o que pede atenção.
  *  Lucro provável = tudo o que foi vendido − o que saiu do estoque (compras − estoque) − custo dos prêmios ainda não retirados. */
 export function analise(vendas, d, produtos, hoje, clientes = clientesDasCotas(vendas)) {
@@ -247,16 +270,18 @@ export function analise(vendas, d, produtos, hoje, clientes = clientesDasCotas(v
     const sai = soma(pagar.filter(no), (x) => x.valor);
     return { ym: m, consorcio, avulsas, sai, saldo: r2(consorcio + avulsas - sai) };
   });
-  // Quem já retirou nesta cota (retirada depois da venda da cota) e ainda tem parcela a pagar.
+  // Contemplada que atrasou parcela: já levou o prêmio e parou de pagar.
   const retirou = (c) => resgates.some((v) => chaveCliente(v) === chaveCliente(c) && v.data >= c.data);
-  const cotaDe = new Map(cotas.map((c) => [c.id, c])), risco = soma(abertos.filter((r) => cotaDe.has(r.venda) && retirou(cotaDe.get(r.venda))), (r) => r.valor);
+  const cotaDe = new Map(cotas.map((c) => [c.id, c])), risco = soma(abertos.filter((r) => r.venc < hoje && cotaDe.has(r.venda) && retirou(cotaDe.get(r.venda))), (r) => r.valor);
+  const proximos = proximosPremios(vendas, d.recebimentos, d.cotas, hoje, clientes);
+  for (const m of meses) { m.premios = r2(soma(proximos.filter((p) => p.ym === m.ym), (p) => p.valor) * razao); m.saldo = r2(m.saldo - m.premios); }
   const ultimaCota = abertos.filter((r) => idsCota.has(r.venda)).map((r) => r.venc.slice(0, 7)).sort().at(-1) || "";
   const mes3 = C.somarMes(ym, -2) + "-01", rec = normais.filter((v) => v.data >= mes3), margem = (l) => { const t = soma(l, (v) => v.valor); return t ? Math.round((soma(l, (v) => v.lucro) / t) * 100) : 0; };
   const totRec = soma(recebido, (r) => r.valor);
   return { razao, vendido, lucro, margemReal: lucro === null || !vendido ? 0 : Math.round((lucro / vendido) * 100), lucroRevendi: soma(vendas, (v) => v.lucro), premiosPendentes: pendente, custoPendente: r2(pendente * razao),
     parteConsorcio: totRec ? Math.round((soma(recebido.filter((r) => idsCota.has(r.venda)), (r) => r.valor) / totRec) * 100) : 0,
     caixaEsperado: d.despesas ? r2(soma(recebido.filter((r) => r.pago >= INICIO_ABERTO), (r) => r.valor) - soma(d.despesas.filter((x) => x.pago >= INICIO_ABERTO), (x) => x.valor)) : null,
-    meses: d.despesas ? meses : null, risco, ultimaCota, margem3: margem(rec), qtd3: rec.length,
+    meses: d.despesas ? meses : null, proximos, risco, ultimaCota, margem3: margem(rec), qtd3: rec.length,
     atrasados: abertos.filter((r) => r.valor > 0 && r.venc < hoje).length, vencido: soma(abertos.filter((r) => r.venc < hoje), (r) => r.valor), pagarVencido: soma(pagar.filter((x) => x.venc < hoje), (x) => x.valor),
     abaixoCusto: rec.filter((v) => v.lucro < -0.01), antigo,
     custoEstranho: produtos.filter((p) => p.unidades > 0 && p.preco > 0 && p.custo > p.preco * 1.2) };
