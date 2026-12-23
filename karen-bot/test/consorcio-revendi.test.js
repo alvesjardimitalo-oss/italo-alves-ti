@@ -137,3 +137,13 @@ test("previsão soma as vendas do ritmo atual nos próximos meses (não no atual
   assert.equal(a.ritmo, 200); assert.equal(a.sobraVendas, 50); // 2 vendas em 6 meses; janeiro fica fora
   assert.deepEqual(a.meses.map((m) => m.saldo), [-90, -50, 50, 50, 50]); assert.equal(a.faltaMeses, 140);
 });
+
+test("conferência mostra só o que está em aberto: 2025 e o que o bot resolve sozinho ficam de fora", () => {
+  const kit = (custo) => [{ nome: "Kit", qtd: 1, preco: 0, custo }], velha = { ...cota("1", "Zoe", "5533999990099", 350), data: "2025-07-01" }, nova = cota("2", "Ana", ANA), outra = cota("3", "Bia", BIA);
+  const ret = (id, tel, custo, data) => ({ id, data, cliente: id, whatsapp: tel, valor: 0, lucro: -custo, desconto: 0, obs: "", itens: kit(custo) });
+  const vendas = [velha, nova, outra, ret("zoe", "5533999990099", 200, "2026-04-01"), ret("ana", ANA, 227.34, "2026-10-11"), ret("bia", BIA, 412.08, "2026-08-20")];
+  const lig = [{ venda: "1", codigo: "" }, { venda: "2", codigo: "G3", membroId: "m1" }, { venda: "3", codigo: "G3", membroId: "m2" }];
+  const x = Q.conferencia(vendas, { cotas: lig, conferir: [{ nome: "Zoe", codigo: "G1", ym: "2025-12" }] }, [{ ...g3(), inicio: "2026-04" }]);
+  assert.deepEqual(x.porGrupo, { G3: 2 }); assert.deepEqual([x.semGrupo.length, x.divergentes.length], [0, 0]);
+  assert.deepEqual(x.semValor.map((v) => v.id), ["ana"]); // a da Bia usou a cota inteira; a da Zoe é de 2025
+});

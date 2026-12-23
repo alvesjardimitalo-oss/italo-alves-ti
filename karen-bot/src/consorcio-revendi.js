@@ -293,3 +293,17 @@ export function analise(vendas, d, produtos, hoje, clientes = clientesDasCotas(v
     abaixoCusto: rec.filter((v) => v.lucro < -0.01), antigo,
     custoEstranho: produtos.filter((p) => p.unidades > 0 && p.preco > 0 && p.custo > p.preco * 1.2) };
 }
+
+/** Conferência Revendi × grupos: só o que está em aberto (2026 em diante) e precisa de alguém. 2025 está encerrado. */
+export function conferencia(vendas, d, grupos, clientes = clientesDasCotas(vendas)) {
+  const data = new Map(vendas.map((v) => [v.id, v.data])), cotas = (d?.cotas || []).filter((c) => (data.get(c.venda) || "") >= INICIO_ABERTO);
+  const ligados = new Set(cotas.filter((c) => c.codigo).map((c) => c.codigo + "|" + c.membroId)), porGrupo = {};
+  for (const c of cotas) if (c.codigo) porGrupo[c.codigo] = (porGrupo[c.codigo] || 0) + 1;
+  const primeira = new Map();
+  for (const v of vendas) if (ehCota(v) && v.data >= INICIO_ABERTO) { const k = chaveCliente(v); if (v.data < (primeira.get(k) || "9999")) primeira.set(k, v.data); }
+  return { porGrupo, semGrupo: cotas.filter((c) => !c.codigo),
+    semVenda: grupos.filter((g) => C.situacao(g) === "andamento").flatMap((g) => (g.membros || []).filter((m) => !ligados.has(g.codigo + "|" + m.id)).map((m) => ({ nome: m.nome, codigo: g.codigo }))),
+    // Só quando o valor muda a conta: sobra crédito da cota de 2026 e ninguém escreveu quanto foi usado.
+    semValor: vendas.filter((v) => v.data > (primeira.get(chaveCliente(v)) || "9999") && tipoVenda(v, clientes) === "resgate" && semValorDoPremio(v) && premioUsado(v) < (v.cotaCliente || 0) - 1),
+    divergentes: (d?.conferir || []).filter((x) => x.ym >= INICIO_ABERTO.slice(0, 7)) };
+}

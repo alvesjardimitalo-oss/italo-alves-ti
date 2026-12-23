@@ -979,16 +979,17 @@ function periodoPosicao(p) {
 }
 /** Confere o consórcio do Revendi com os grupos do painel. */
 function embedConferir() {
-  const cotas = posicaoRV?.cotas || [], fora = cotas.filter((c) => !c.codigo), ligados = new Set(cotas.map((c) => c.codigo + "|" + c.membroId));
-  const semVenda = [...grupos.values()].filter((g) => C.situacao(g) === "andamento").flatMap((g) => (g.membros || []).filter((m) => !ligados.has(g.codigo + "|" + m.id)).map((m) => `${m.nome} (${g.codigo})`));
-  const por = {}; for (const c of cotas) if (c.codigo) por[c.codigo] = (por[c.codigo] || 0) + 1;
-  const linhas = (l) => curto(l.length ? l.map((x) => "• " + x).join("\n") : "Nenhuma ✅", 1024);
-  return new EmbedBuilder().setColor(fora.length || semVenda.length || posicaoRV?.conferir?.length ? AMARELO : VERDE).setTitle("🔎 Consórcio: Revendi × grupos")
-    .setDescription(cotas.length ? Object.entries(por).map(([g, n]) => `**${g}**: ${n} cota(s) ligada(s)`).join(" · ") || "Nenhuma cota ligada a grupo." : "Nenhuma cota lida do Revendi ainda.")
-    .addFields({ name: "Cota no Revendi sem grupo no painel", value: linhas(fora.map((c) => `${c.cliente} · ${C.brl(c.valor)} · ${c.pagas}/${c.total} pagas`)) },
-      { name: "No grupo, mas sem venda da cota no Revendi", value: linhas(semVenda) },
-      { name: "Retirada sem o valor do prêmio usado (escreva na observação)", value: linhas(painelRV.todas.filter((v) => v.data >= Q.INICIO_ABERTO && Q.tipoVenda(v, clientesCota) === "resgate" && Q.semValorDoPremio(v)).map((v) => `${v.cliente} · ${C.dataBR(v.data)} · pagou ${C.brl(v.valor)}`)) },
-      { name: "Paga aqui e em aberto no Revendi", value: linhas((posicaoRV?.conferir || []).map((x) => `${x.nome} · ${x.codigo} · ${C.rotuloMes(x.ym, true)}`)) });
+  const e = new EmbedBuilder().setTitle("🔎 Consórcio: Revendi × grupos");
+  if (!posicaoRV || !temPainel()) return e.setColor(AMARELO).setDescription("Ainda não li os dados do Revendi. Use `/revendi sincronizar`.");
+  const x = Q.conferencia(painelRV.todas, posicaoRV, [...grupos.values()], clientesCota), grupo = Object.entries(x.porGrupo).sort().map(([g, n]) => `**${g}** ${n}`).join(" · ");
+  // Só aparece o que precisa de ação.
+  const partes = [["Cota sem grupo: coloque a pessoa no grupo", x.semGrupo.map((c) => `${c.cliente} · ${C.brl(c.valor)} · ${c.pagas}/${c.total} pagas`)],
+    ["No grupo, mas sem a cota no Revendi", x.semVenda.map((m) => `${m.nome} (${m.codigo})`)],
+    ["Paga aqui e em aberto no Revendi", x.divergentes.map((m) => `${m.nome} · ${m.codigo} · ${C.rotuloMes(m.ym, true)}`)],
+    ["Quanto do prêmio foi usado? Escreva na observação da venda", x.semValor.map((v) => `${v.cliente} · ${C.dataBR(v.data)} · estimei ${C.brl(Q.premioUsado(v))} de ${C.brl(v.cotaCliente)}`)]].filter(([, l]) => l.length);
+  e.setColor(partes.length ? AMARELO : VERDE).setDescription((partes.length ? "" : "✅ **Tudo certo.** Nada para resolver.\n") + `Cotas ligadas: ${grupo || "nenhuma"}`);
+  for (const [nome, l] of partes) e.addFields({ name: nome, value: curto(l.map((t) => "• " + t).join("\n"), 1024) });
+  return e;
 }
 async function desempenhoSemanal() {
   const hoje = CR.hojeISO(), fim = PR.somarDias(hoje, -1), ini = PR.somarDias(hoje, -7);
