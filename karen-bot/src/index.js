@@ -920,9 +920,38 @@ function camposResultado(titulo, x) {
     `🏦 Entrou ${C.brl(x.entrou)} · saiu ${x.saiu === null ? semDado : C.brl(x.saiu) + ` · saldo **${C.brl(x.entrou - x.saiu)}**`}` + (x.outrasDespesas ? ` (despesas fora compras: ${C.brl(x.outrasDespesas)})` : ""),
   ].filter(Boolean).join("\n"), 1024) };
 }
-function conteudoPosicao(periodos) {
+/** 📊 Resumo simples: lucro, caixa, o que falta receber e pagar, próximo mês. Os detalhes ficam no botão. */
+function conteudoPosicao(periodo) {
+  const hoje = CR.hojeISO(), ym = hoje.slice(0, 7), e = new EmbedBuilder().setColor(COR).setTitle("📊 Como está a empresa");
+  if (!posicaoRV || !temPainel()) return { embeds: [e.setDescription("Ainda não li os dados do Revendi. Use `/revendi sincronizar`.")] };
+  const res = (ini, fim) => Q.resultado(painelRV.todas, posicaoRV, ini, fim, clientesCota, painelRV.produtos);
+  const [titulo, ini, fim] = periodo || [C.rotuloMes(ym, true), ym + "-01", hoje], x = res(ini, fim), ano = res(hoje.slice(0, 4) + "-01-01", hoje);
+  const a = Q.analise(painelRV.todas, posicaoRV, painelRV.produtos, hoje, clientesCota), s = Q.situacaoAtual(painelRV.todas, posicaoRV, painelRV.produtos, hoje, clientesCota);
+  const sinal = (v) => (v < 0 ? "🔴" : "🟢"), lucrou = (v) => (v < 0 ? "Prejuízo" : "Lucro");
+  e.setColor(x.lucroReal < 0 ? VERMELHO : VERDE)
+    .setDescription(`${sinal(x.lucroReal)} **${titulo}: ${lucrou(x.lucroReal).toLowerCase()} de ${C.brl(Math.abs(x.lucroReal))}**` + (periodo ? "" : `\n${sinal(ano.lucroReal)} ${hoje.slice(0, 4)} até agora: ${lucrou(ano.lucroReal).toLowerCase()} de ${C.brl(Math.abs(ano.lucroReal))}`))
+    .addFields({ name: `💵 Dinheiro · ${titulo}`, value: `Entrou ${C.brl(x.entrou)}\n` + (x.saiu === null ? "Não consegui ler o que saiu" : `Saiu ${C.brl(x.saiu)}\n**${x.entrou >= x.saiu ? "Sobrou" : "Faltou"} ${C.brl(Math.abs(x.entrou - x.saiu))}**`), inline: true });
+  if (!periodo) {
+    const atraso = (v) => (v ? `\n⚠️ ${C.brl(v)} em atraso` : "\n✅ Nada em atraso");
+    e.addFields({ name: "📥 Falta receber", value: `**${C.brl(s.receber.total + s.receberCotas.total)}**${atraso(s.receber.vencido + s.receberCotas.vencido)}`, inline: true },
+      { name: "📤 Falta pagar", value: s.pagar ? `**${C.brl(s.pagar.total)}**${atraso(s.pagar.vencido)}` : "Não consegui ler", inline: true });
+    const m = a.meses?.[1];
+    if (m) { const entra = m.consorcio + m.avulsas, sobra = entra - m.sai;
+      e.addFields({ name: `⏭️ ${C.rotuloMes(m.ym, true)}`, value: `Já certo: entra ${C.brl(entra)} e vencem ${C.brl(m.sai)} em boletos. **${sobra >= 0 ? "Sobra" : "Falta"} ${C.brl(Math.abs(sobra))}**, fora as vendas novas.` }); }
+    const total = valorEmpresa(s, a);
+    if (total !== null) e.addFields({ name: "💼 Se recebesse e pagasse tudo hoje", value: `${sinal(total)} ${total < 0 ? "Faltariam" : "Sobrariam"} **${C.brl(Math.abs(total))}**, contando o estoque e os prêmios a entregar.\nVale se houver **${C.brl(a.caixaEsperado)}** na conta. Confira no banco.` });
+  }
+  const b = (id, label, emoji) => new ButtonBuilder().setCustomId("cen:" + id).setLabel(label).setEmoji(emoji).setStyle(ButtonStyle.Secondary);
+  return { embeds: [e.setFooter({ text: "Lucro já com o custo dos prêmios do consórcio" })], components: [new ActionRowBuilder().addComponents(b("analise", "O que fazer", "🧠"), b("detalhes", "Ver detalhes", "🔍"))] };
+}
+/** Dinheiro que deveria estar na conta + a receber + estoque − a pagar − custo dos prêmios que ela já deve. */
+function valorEmpresa(s, a) {
+  if (!s.pagar || s.estoqueCusto === null || a.caixaEsperado === null) return null;
+  return Math.round((a.caixaEsperado + s.receber.total + s.estoqueCusto - s.pagar.total - s.premios * a.razao) * 100) / 100;
+}
+function conteudoDetalhes(periodos) {
   const hoje = CR.hojeISO(), ym = hoje.slice(0, 7);
-  const e = new EmbedBuilder().setColor(COR).setTitle(`📊 Posição da empresa · ${C.dataBR(hoje)}`);
+  const e = new EmbedBuilder().setColor(COR).setTitle(`🔍 Detalhes da posição · ${C.dataBR(hoje)}`);
   if (!posicaoRV || !temPainel()) return { embeds: [e.setDescription("Ainda não li os dados do Revendi. Use `/revendi sincronizar`.")] };
   periodos = periodos || [[C.rotuloMes(ym, true), ym + "-01", hoje], [`Ano de ${hoje.slice(0, 4)}`, hoje.slice(0, 4) + "-01-01", hoje]];
   for (const [t, ini, fim] of periodos) e.addFields(camposResultado("📅 " + t, Q.resultado(painelRV.todas, posicaoRV, ini, fim, clientesCota, painelRV.produtos)));
@@ -933,7 +962,6 @@ function conteudoPosicao(periodos) {
     `🧾 A pagar: ${s.pagar ? `**${C.brl(s.pagar.total)}**${venc(s.pagar)}` : semDado}`,
     `🎁 Prêmios já pagos e não retirados: **${C.brl(s.premios)}**`,
     `📦 Estoque: ${s.unidades} un · custo ${s.estoqueCusto === null ? semDado : `**${C.brl(s.estoqueCusto)}**`} · venda ${C.brl(s.estoqueVenda)}`,
-    s.liquido === null ? "" : `⚖️ **Posição: ${C.brl(s.liquido)}** (a receber de vendas + estoque a custo − a pagar − prêmios; sem o dinheiro em caixa)`,
   ].filter(Boolean).join("\n") });
   return { embeds: [e.setFooter({ text: "Lucro real: a cota do consórcio só vira lucro quando o prêmio é retirado, descontado o custo dos produtos" })] };
 }
@@ -997,7 +1025,7 @@ async function desempenhoSemanal() {
 async function desempenhoMensal(ym) {
   const ini = ym + "-01", fim = PR.somarDias(C.somarMes(ym, 1) + "-01", -1), ymA = C.somarMes(ym, -1);
   await enviar("rvDesempenho", await relatorioDesempenho(`📊 ${C.rotuloMes(ym, true)} no Revendi`, ini, fim, ymA + "-01", PR.somarDias(ini, -1)));
-  await enviar("rvDesempenho", conteudoPosicao([[C.rotuloMes(ym, true), ini, fim]]));
+  await enviar("rvDesempenho", conteudoPosicao([C.rotuloMes(ym, true), ini, fim]));
 }
 
 async function rotinasRevendi(h) {
@@ -1008,7 +1036,7 @@ async function rotinasRevendi(h) {
     estado.rvPainelVisto = painelRV.atualizadoEm;
     await painelEntregas().catch((e) => log("entregas: " + e.message));
     await painelEstoque().catch((e) => log("estoque: " + e.message));
-    if (posicaoRV) await painelFixo("rvDesempenho", { embeds: [embedAnalise(), ...conteudoPosicao().embeds] }, ":posicao", true).catch((e) => log("posição: " + e.message));
+    if (posicaoRV) await painelFixo("rvDesempenho", conteudoPosicao(), ":posicao", true).catch((e) => log("posição: " + e.message));
   }
   if (h.hora < 8 || h.hora >= 21) return;
   if (estado.rvAniv !== h.data) { estado.rvAniv = h.data; salvar(); await aniversariosDoDia(h.diaSemana === 1 || !estado.rvAnivSemana).catch((e) => log("aniversários: " + e.message)); estado.rvAnivSemana = true; }
@@ -2071,7 +2099,7 @@ async function comando(i) {
       if (lista.length) e.addFields({ name: "Vendas", value: curto(lista.map((v) => `• ${C.dataBR(v.data).slice(0, 5)} · ${curto(v.cliente, 30)} · ${C.brl(v.valor)} · ${PR.ROTULO_PAG[PR.situacaoPagamento(v)]}`).join("\n"), 1024) });
       return i.editReply(rel);
     }
-    if (sub === "posicao") return i.reply({ ...EFEMERA, ...V.decorar(conteudoPosicao(periodoPosicao(i.options.getString("periodo")))) });
+    if (sub === "posicao") return i.reply({ ...EFEMERA, ...V.decorar(conteudoPosicao(periodoPosicao(i.options.getString("periodo"))?.[0])) });
     if (sub === "analise") return i.reply({ ...EFEMERA, ...V.decorar({ embeds: [embedAnalise()] }) });
     if (sub === "consorcio") return i.reply({ ...EFEMERA, embeds: [embedConferir()] });
     if (sub === "entregas") { await i.deferReply(EFEMERA); await painelEntregas(); return i.editReply({ content: `Painel atualizado em <#${estado.canais?.rvEntregas}>.` }); }
@@ -2499,7 +2527,9 @@ async function componente(i) {
     if (acao === "estoque") return i.reply({ ...EFEMERA, ...conteudoEstoque() });
     if (acao === "entregas") return i.reply({ ...EFEMERA, ...conteudoEntregas() });
     if (acao === "aniv") return i.reply({ ...EFEMERA, embeds: [embedAniv30()] });
-    if (acao === "posicao") { const p = conteudoPosicao(); return i.reply({ ...EFEMERA, ...V.decorar({ embeds: [embedAnalise(), ...p.embeds] }) }); }
+    if (acao === "posicao") return i.reply({ ...EFEMERA, ...V.decorar(conteudoPosicao()) });
+    if (acao === "analise") return i.reply({ ...EFEMERA, ...V.decorar({ embeds: [embedAnalise()] }) });
+    if (acao === "detalhes") return i.reply({ ...EFEMERA, ...V.decorar(conteudoDetalhes()) });
     if (acao === "crediario") return i.reply({ ...EFEMERA, embeds: [embedCrediario()] });
     if (acao === "sumidas") {
       const l = PR.paraReativar(painelRV.vendas, hoje, 60).slice(0, 25);
