@@ -17,6 +17,7 @@ import path from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
 import * as db from "./firestore.js";
 import { agoraSP } from "./consorcio.js";
+import * as Q from "./consorcio-revendi.js";
 
 const ATIVO = String(process.env.REVENDI_ATIVO || "").toLowerCase() === "sim";
 const BASE_URL = String(process.env.REVENDI_API_URL || "https://api.revendi.app/api").replace(/\/$/, "");
@@ -24,7 +25,7 @@ const EMAIL = process.env.REVENDI_EMAIL || "";
 const SENHA = process.env.REVENDI_SENHA || process.env.REVENDI_PASSWORD || "";
 const INTERVALO = Math.max(15, Number(process.env.REVENDI_MINUTOS || 30)) * 60000;
 const DDD_PADRAO = String(process.env.REVENDI_DDD_PADRAO || "33");
-const DIAS_ATRAS = 180, DIAS_FRENTE = 150; // janela de vencimentos lida a cada sincronização
+const DIAS_ATRAS = 800, DIAS_FRENTE = 400; // janela de vencimentos lida a cada sincronização (cobre o consórcio inteiro)
 const UA = "karen-bot";
 const limite = () => ({ signal: AbortSignal.timeout(30000) }); // sem resposta em 30 s: desiste em vez de travar o ciclo
 const ARQ = path.join(process.env.KAREN_BOT_DATA || path.resolve("dados"), "revendi-sessao.json");
@@ -75,11 +76,11 @@ async function get(caminho, params = {}) {
 // ---------------------------------------------------------------- consultas (iguais ao exemplo do suporte)
 /** Junta a página na lista sem repetir (a lista pode andar durante a leitura). Devolve quantos eram novos. */
 function juntar(mapa, pagina) { const antes = mapa.size; for (const x of pagina) mapa.set(String(x.id), x); return mapa.size - antes; }
-/** Todos os recebimentos de vendas (crediário, Pix, cartão…) com vencimento no período. */
-async function listarRecebimentos(inicio, fim) {
+/** Todos os recebimentos de vendas (income) ou as contas a pagar (expense) com vencimento no período. */
+async function listarLancamentos(tipo, inicio, fim) {
   const limit = 100, todas = new Map();
   for (let page = 1; page <= 100; page++) {
-    const d = await get("/financial-v2/transactions", { type: "income", categoryId: "sales", periodType: "custom",
+    const d = await get("/financial-v2/transactions", { type: tipo, categoryId: tipo === "income" ? "sales" : undefined, periodType: "custom",
       dateFrom: inicio.toISOString(), dateTo: fim.toISOString(), dateReference: "due", status: "all", page, limit });
     if (!d || !Array.isArray(d.rows)) throw new Error("o Revendi mudou o formato das parcelas");
     const novos = juntar(todas, d.rows), total = Number(d.totalRecords) || 0;
@@ -94,6 +95,16 @@ async function listarVendas(inicio, fim) {
     if (!Array.isArray(pagina)) throw new Error("o Revendi mudou o formato das vendas");
     if (!juntar(todas, pagina)) break;
     offset += pagina.length;
+  }
+  return [...todas.values()];
+}
+
+async function listarCompras() {
+  const todas = new Map();
+  for (let page = 1; page <= 50; page++) {
+    const d = await get("/purchases", { without_drafts: "true", page, limit: 100 });
+    if (!d || !Array.isArray(d.rows)) throw new Error("o Revendi mudou o formato das compras");
+    if (!juntar(todas, d.rows) || todas.size >= (Number(d.total) || Infinity)) break;
   }
   return [...todas.values()];
 }
@@ -133,7 +144,7 @@ export function converterProduto(p) {
 export function converterItens(itens) {
   return (itens || []).map((it) => ({ produtoId: String(it.product_id), nome: String(it.product?.name || "Produto").slice(0, 70),
     marca: String(it.product?.brand?.name || ""), codigo: String(it.product?.brand_sku || ""), foto: String(it.product?.product_image || it.product?.product_image_sm || ""),
-    qtd: Number(it.quantity) || 1, preco: num(it.price), brinde: Boolean(it.is_gift) }));
+    qtd: Number(it.quantity) || 1, preco: num(it.price), custo: num(it.purchase_price), brinde: Boolean(it.is_gift) }));
 }
 export function converterVenda(v, itens = null) {
   return { id: String(v.id), data: dia(v.date || v.created_at), criadaEm: String(v.created_at || ""), atualizadaEm: String(v.updated_at || ""),
@@ -202,8 +213,8 @@ export function abrirPainel(d) {
   const json = d?.gz ? gunzipSync(Buffer.from(d.gz, "base64")).toString("utf8") : d?.json;
   return json ? JSON.parse(json) : null;
 }
-const DIAS_VENDAS = 400, DIAS_ITENS = 120;
-/** Lê clientes, estoque e vendas do último ano (com os itens das vendas dos últimos 120 dias) e grava
+const DIAS_VENDAS = 800, DIAS_ITENS = 800;
+/** Lê clientes, estoque e as vendas dos últimos 800 dias, com os itens, e grava
  *  um retrato em ti/base/botKaren/revendiPainel. Os itens já lidos ficam em cache (só relê se a venda mudou). */
 async function montarPainel(agora, log, pagos = {}) {
   let antes = null;
@@ -221,8 +232,8 @@ async function montarPainel(agora, log, pagos = {}) {
     const v = converterVenda(raw);
     v.pago = Math.max(v.pago, Math.min(v.valor, pagos[v.id] || 0)); // parcelas baixadas no financeiro também contam
     const c = cache.get(v.id);
-    if (c && c.atualizadaEm === v.atualizadaEm && c.itens.every((it) => "foto" in it)) v.itens = c.itens;
-    else if (v.data >= limiteItens && lidas < 80) {
+    if (c && c.atualizadaEm === v.atualizadaEm && c.itens.every((it) => "custo" in it)) v.itens = c.itens;
+    else if (v.data >= limiteItens && lidas < 200) {
       try { v.itens = converterItens((await detalheVenda(v.id))?.items); lidas++; await espera(120); }
       catch (e) { log("Revendi (itens da venda " + v.id + "): " + e.message); }
     } else if (c) v.itens = c.itens;
@@ -253,6 +264,7 @@ async function montarPainel(agora, log, pagos = {}) {
     produtos: prods, vendas };
   await db.definir("botKaren", "revendiPainel", { ...fecharPainel(painel), atualizadoEm: painel.atualizadoEm });
   if (lidas) log(`Revendi: painel atualizado (${vendas.length} vendas, ${painel.clientes.length} clientes, ${painel.produtos.length} produtos; ${lidas} venda(s) detalhada(s))`);
+  return vendas;
 }
 
 // ---------------------------------------------------------------- catálogo das marcas (consulta ao vivo)
@@ -281,6 +293,34 @@ export function pegarParcelas() { const p = parcelasLidas; parcelasLidas = null;
 /** Faz a próxima sincronização rodar já (comando /revendi sincronizar). */
 export function forcarSincronizacao() { ultima = 0; }
 
+// ---------------------------------------------------------------- consórcio e posição da empresa
+/** Reconhece as cotas, passa as baixas para os grupos e grava os números da posição em botKaren/revendiPosicao. */
+async function sincronizarConsorcio(vendas, brutos, inicio, fim, agora, log) {
+  const recebimentos = brutos.map((p) => ({ venda: String(p.sale_id || ""), valor: num(p.amount), venc: dia(p.expected_date),
+    pago: p.paid ? (dia(p.payment_date) || dia(p.expected_date)) : "" }));
+  const grupos = await db.listar("consorcios");
+  const cotas = Q.lerCotas(vendas, recebimentos, grupos), conferir = [];
+  for (const g of grupos) {
+    const doGrupo = cotas.filter((c) => c.grupoId === g.id);
+    if (!doGrupo.length) continue;
+    const r = Q.aplicarBaixas(structuredClone(g.membros || []), doGrupo);
+    conferir.push(...r.conferir);
+    if (!r.mudou) continue;
+    try { await db.alterarConsorcio(g.id, (membros) => (Q.aplicarBaixas(membros, doGrupo).mudou ? membros : null), "revendi"); log(`Revendi: baixas do ${g.codigo} atualizadas`); }
+    catch (e) { log(`Revendi (baixas do ${g.codigo}): ${e.message}`); }
+  }
+  // Cada parte pode faltar (permissão do usuário no Revendi): o relatório diz o que não foi lido.
+  const tentar = async (nome, f) => { try { return await f(); } catch (e) { log(`Revendi (${nome}): ${e.message}`); return null; } };
+  const despesas = await tentar("contas a pagar", async () => (await listarLancamentos("expense", inicio, fim)).map((p) => ({ valor: num(p.amount), venc: dia(p.expected_date),
+    pago: p.paid ? (dia(p.payment_date) || dia(p.expected_date)) : "", compra: Boolean(p.purchase_id) })));
+  const compras = await tentar("compras", async () => (await listarCompras()).map((c) => ({ data: dia(c.date), total: num(c.total) })));
+  const estoqueCusto = await tentar("custo do estoque", async () => { const v = (await get("/products/count"))?.total_value; return v === undefined ? null : num(v); });
+  const dados = { atualizadoEm: agora.toISOString(), recebimentos, despesas, compras, estoqueCusto, conferir,
+    cotas: cotas.map((c) => ({ venda: c.venda, cliente: c.cliente, valor: c.valor, codigo: c.codigo, membroId: c.membroId, pagas: c.parcelas.filter((p) => p.pagoEm).length, total: c.parcelas.length })) };
+  await db.definir("botKaren", "revendiPosicao", { ...fecharPainel(dados), atualizadoEm: dados.atualizadoEm }).catch((e) => log("Revendi (posição): " + e.message));
+  return cotas;
+}
+
 // ---------------------------------------------------------------- sincronização
 /** Roda no ciclo do bot; respeita o intervalo. Devolve true se algo mudou. */
 export async function sincronizarRevendi(log) {
@@ -294,8 +334,20 @@ export async function sincronizarRevendi(log) {
     let inicio = new Date(agora.getTime() - DIAS_ATRAS * 864e5);
     const fim = new Date(agora.getTime() + DIAS_FRENTE * 864e5);
     for (const p of atuais.values()) { const t = Date.parse(p.vencimento + "T00:00:00Z") - 864e5; if (!p.pagoEm && t < inicio.getTime()) inicio = new Date(t); }
-    const recebimentos = await listarRecebimentos(inicio, fim);
-    const novas = converterParcelas(recebimentos.filter((p) => CREDIARIO.has(p.payment_method)));
+    const recebimentos = await listarLancamentos("income", inicio, fim);
+    // As vendas (com os itens) vêm antes: é pelo produto "Cota Consórcio" que se sabe o que é consórcio.
+    let vendas = null;
+    try { vendas = await montarPainel(agora, log, pagoPorVenda(recebimentos)); if (erroPainel) log("Revendi: painel de vendas voltou a funcionar"); erroPainel = ""; }
+    catch (e) {
+      // Se o painel falha, vendas/entregas/estoque ficam parados no Discord: avisa (uma vez por erro) em #logs-do-bot.
+      const m = "vendas, entregas e estoque não atualizaram: " + e.message;
+      log((erroPainel !== m ? "⚠️ " : "") + "Revendi: " + m); erroPainel = m;
+      vendas = await db.obter("botKaren", "revendiPainel").then((d) => abrirPainel(d)?.vendas || null).catch(() => null);
+    }
+    const cotas = vendas ? await sincronizarConsorcio(vendas, recebimentos, inicio, fim, agora, log) : [];
+    // Cota ligada a um grupo é cobrada no consórcio, não no crediário (senão a cliente era cobrada duas vezes).
+    const idsCota = new Set(cotas.filter((c) => c.grupoId).map((c) => c.venda));
+    const novas = converterParcelas(Q.linhasDoCrediario(recebimentos, { cotas: idsCota, conhecidas: new Set([...atuais.keys()].map((k) => k.slice(3))), formas: CREDIARIO }));
     const final = new Map(todasAtuais.map((p) => [p.id, p]));
     const vistos = new Set();
     let gravadas = 0, removidas = 0;
@@ -311,6 +363,7 @@ export async function sincronizarRevendi(log) {
     }
     // Parcelas da janela que sumiram do Revendi (venda apagada ou forma de pagamento trocada).
     const ini = dia(inicio.toISOString()), fimD = dia(fim.toISOString());
+    for (const [id, a] of atuais) if (idsCota.has(String(a.venda)) && !vistos.has(id)) { await db.remover("crediario", id); final.delete(id); atuais.delete(id); removidas++; }
     const sumidas = [...atuais].filter(([id, a]) => !vistos.has(id) && a.vencimento > ini && a.vencimento < fimD).map(([id]) => id);
     // Mais da metade sumindo de uma vez parece leitura incompleta: só apaga se continuar assim na terceira leitura.
     leiturasSuspeitas = sumidas.length > 10 && sumidas.length > novas.length ? leiturasSuspeitas + 1 : 0;
@@ -322,12 +375,6 @@ export async function sincronizarRevendi(log) {
       const vendas = await listarVendas(new Date(agora.getTime() - 40 * 864e5), new Date(agora.getTime() + 864e5));
       await db.definir("botKaren", "revendiVendas", { dias: JSON.stringify(totaisPorDia(vendas)), atualizadoEm: agora.toISOString() });
     } catch (e) { log("Revendi (vendas): " + e.message); }
-    // Se o painel falha, vendas/entregas/estoque ficam parados no Discord: avisa (uma vez por erro) em #logs-do-bot.
-    try { await montarPainel(agora, log, pagoPorVenda(recebimentos)); if (erroPainel) log("Revendi: painel de vendas voltou a funcionar"); erroPainel = ""; }
-    catch (e) {
-      const m = "vendas, entregas e estoque não atualizaram: " + e.message;
-      log((erroPainel !== m ? "⚠️ " : "") + "Revendi: " + m); erroPainel = m;
-    }
     if (ultimoErro) log("Revendi: sincronização voltou a funcionar");
     ultimoErro = ""; ultimoOk = agora.toISOString();
     if (gravadas || removidas) log(`Revendi: ${gravadas} parcela(s) atualizada(s)` + (removidas ? `, ${removidas} removida(s)` : ""));

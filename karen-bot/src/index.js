@@ -19,6 +19,7 @@ import * as CR from "./crediario.js";
 import { sincronizarRevendi, estadoRevendi, revendiAtivo, forcarSincronizacao, buscarCatalogo, abrirPainel, pegarParcelas } from "./revendi.js";
 import * as PR from "./painel-revendi.js";
 import { assinatura, lerCartoesPostados, atualizarCartoes, marcarApagadas } from "./cartoes-vendas.js";
+import * as Q from "./consorcio-revendi.js";
 import * as G from "./graficos.js";
 import * as V from "./visual.js";
 import * as S from "./sets.js";
@@ -156,6 +157,10 @@ const comandos = [
     .addSubcommand((s) => s.setName("estoque").setDescription("Vencendo, esgotados e parados"))
     .addSubcommand((s) => s.setName("aniversarios").setDescription("Aniversariantes dos próximos 30 dias"))
     .addSubcommand((s) => s.setName("sumidas").setDescription("Clientes sem comprar há 60+ dias"))
+    .addSubcommand((s) => s.setName("posicao").setDescription("Posição da empresa: vendas, compras, lucro, caixa, a receber e a pagar")
+      .addStringOption((o) => o.setName("periodo").setDescription("Período (em branco = mês e ano)").addChoices(
+        { name: "este mês", value: "mes" }, { name: "mês passado", value: "anterior" }, { name: "este ano", value: "ano" }, { name: "desde o começo", value: "tudo" })))
+    .addSubcommand((s) => s.setName("consorcio").setDescription("Confere as cotas do Revendi com os grupos do consórcio"))
     .addSubcommand((s) => s.setName("sincronizar").setDescription("Lê o Revendi agora (em vez de esperar 30 min)"))
     .addSubcommand((s) => s.setName("meta").setDescription("Define a meta de vendas do mês (aparece no painel 🌸 hoje)")
       .addNumberOption((o) => o.setName("valor").setDescription("Meta em R$ (0 = sem meta)").setRequired(true).setMinValue(0))),
@@ -248,12 +253,17 @@ async function carregarCrediario(forcar = false) {
   sinalVendas = novoV;
   if (novoP !== sinalPainel || !temPainel()) try {
     const p = await db.obter("botKaren", "revendiPainel"), d = abrirPainel(p);
-    if (d) { painelRV = { vendas: d.vendas || [], clientes: d.clientes || [], produtos: d.produtos || [], atualizadoEm: d.atualizadoEm || "" }; sinalPainel = novoP; }
+    if (d) {
+      const desde = PR.somarDias(CR.hojeISO(), -400), todas = d.vendas || [];
+      posicaoRV = abrirPainel(await db.obter("botKaren", "revendiPosicao").catch(() => null)) || posicaoRV;
+      grupoDaCota = new Map((posicaoRV?.cotas || []).map((c) => [c.venda, c.codigo])); clientesCota = Q.clientesDasCotas(todas);
+      painelRV = { todas, vendas: todas.filter((v) => v.data >= desde), clientes: d.clientes || [], produtos: d.produtos || [], atualizadoEm: d.atualizadoEm || "" }; sinalPainel = novoP; }
   } catch (e) { log("painel do Revendi: " + e.message); }
   crediarioLido = Date.now();
 }
 // Retrato do Revendi (vendas, clientes, estoque) gravado pela sincronização. Vazio até a primeira leitura.
-let painelRV = { vendas: [], clientes: [], produtos: [], atualizadoEm: "" };
+let posicaoRV = null, grupoDaCota = new Map(), clientesCota = new Set();
+let painelRV = { todas: [], vendas: [], clientes: [], produtos: [], atualizadoEm: "" };
 const temPainel = () => Boolean(painelRV.atualizadoEm);
 const somarVendas = (filtro) => Object.entries(vendasPorDia).filter(([d]) => filtro(d)).reduce((t, [, v]) => ({ qtd: t.qtd + (v.qtd || 0), total: t.total + (v.total || 0) }), { qtd: 0, total: 0 });
 const clientesCrediario = () => CR.porCliente(crediario);
@@ -434,13 +444,14 @@ async function verificarGrupos() {
     const agora = {};
     for (const m of g.membros || []) agora[m.id] = { pagos: Object.keys(m.pagos || {}).filter((k) => m.pagos[k]), resgate: m.resgatadoEm || "" };
     if (antes) {
+      const linhas = [], origem = { "bot-discord": "", revendi: " _(pelo Revendi)_" }[g.atualizadoPor] ?? " _(pelo painel)_";
       for (const m of g.membros || []) {
         const a = antes[m.id] || { pagos: [], resgate: "" };
         const { novos, desfeitos } = C.mudancasDeBaixa(a.pagos, agora[m.id].pagos);
-        if (desfeitos.length) await enviar("pagamentos", { content: `↩️ Baixa desfeita: **${m.nome}** · ${g.codigo} · ${desfeitos.map((ym) => C.rotuloMes(ym, true)).join(", ")}` });
+        if (desfeitos.length) linhas.push(`↩️ Baixa desfeita: **${m.nome}** · ${g.codigo} · ${desfeitos.map((ym) => C.rotuloMes(ym, true)).join(", ")}${origem}`);
         if (novos.length) {
           const x = C.resumoMembro(g, m);
-          await enviar("pagamentos", { content: `✅ **${m.nome}** · ${g.codigo} · ${novos.map((ym) => C.rotuloMes(ym, true)).join(", ")} · ${x.pagas}/${x.total} pagas` + (g.atualizadoPor === "bot-discord" ? "" : " _(pelo painel)_") });
+          linhas.push(`✅ **${m.nome}** · ${g.codigo} · ${novos.map((ym) => C.rotuloMes(ym, true)).join(", ")} · ${x.pagas}/${x.total} pagas${origem}`);
         }
         if (agora[m.id].resgate && !a.resgate) {
           const dif = (m.resgateValor || 0) - (g.premio || 0);
@@ -451,6 +462,12 @@ async function verificarGrupos() {
           await enviar("resgates", { embeds: [e], components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("rev:ok").setLabel("Lançado no Revendi").setEmoji("✅").setStyle(ButtonStyle.Success))] });
         }
       }
+      // Muitas de uma vez (ex.: primeira leitura do Revendi) vão juntas, para não encher o canal.
+      if (linhas.length > 5) {
+        let bloco = `📥 **${g.codigo}: ${linhas.length} atualizações**`;
+        for (const l of linhas) { if (bloco.length + l.length > 1900) { await enviar("pagamentos", { content: bloco }); bloco = l; } else bloco += "\n" + l; }
+        await enviar("pagamentos", { content: bloco });
+      } else for (const l of linhas) await enviar("pagamentos", { content: l });
     }
     estado.vistos[g.id] = agora;
     try { await atualizarTopico(g); estado.versoes[g.id] = versao; } catch (e) { log(`tópico do ${g.codigo}: ${e.message}`); }
@@ -707,11 +724,15 @@ const menuZap = (id, placeholder, itens) => itens.length
   ? [new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(id).setPlaceholder(placeholder).addOptions(itens.slice(0, 25)))] : [];
 const linhaItem = (it) => `${it.brinde ? "🎁" : V.emojiMarca(it.marca) || "•"} ${it.qtd}× ${curto(it.nome, 55)}${it.marca ? ` · ${curto(it.marca, 20)}` : ""}${it.brinde ? " (brinde)" : ` · ${C.brl(it.preco * it.qtd)}`}`;
 
+function rotuloVenda(v) {
+  const t = Q.tipoVenda(v, clientesCota), g = grupoDaCota.get(v.id);
+  return t === "cota" ? `🤝 Consórcio${g ? " " + g : ""} ·` : t === "resgate" ? "🎁 Resgate do consórcio ·" : t === "propria" ? "🏠 Uso próprio/brinde ·" : "🛍️";
+}
 function embedVenda(v) {
   const sit = PR.situacaoPagamento(v);
   const itens = v.itens?.length ? v.itens.map(linhaItem).join("\n") : `${v.qtdItens || "?"} item(ns)`;
   const e = new EmbedBuilder().setColor(sit === "pago" ? VERDE : sit === "parcial" ? AMARELO : ROSA_RV)
-    .setTitle(`🛍️ ${curto(v.cliente, 60)} · ${C.brl(v.valor)}`)
+    .setTitle(`${rotuloVenda(v)} ${curto(v.cliente, 60)} · ${C.brl(v.valor)}`)
     .setDescription(curto(itens, 3500) + (v.obs ? `\n\n📝 ${curto(v.obs, 200)}` : ""))
     .addFields(
       { name: "Pagamento", value: PR.ROTULO_PAG[sit] + (sit !== "pago" ? ` · falta ${C.brl(v.valor - v.pago)}` : ""), inline: true },
@@ -883,6 +904,53 @@ async function relatorioDesempenho(titulo, ini, fim, iniAnt, fimAnt) {
   }
   return { embeds, files };
 }
+// ---------------------------------------------------------------- 📊 posição da empresa (compras, vendas, lucro, caixa)
+const semDado = "não consegui ler";
+function camposResultado(titulo, x) {
+  return { name: titulo, inline: false, value: curto([
+    `🛍️ Vendas de produtos: **${C.brl(x.vendas.total)}** (${x.vendas.qtd}) · custo ${C.brl(x.vendas.custo)} · lucro **${C.brl(x.vendas.lucro)}**`,
+    `🤝 Consórcio: recebido ${C.brl(x.cotas.recebido)}` + (x.cotas.qtd ? ` · ${x.cotas.qtd} cota(s) nova(s), ${C.brl(x.cotas.total)}` : ""),
+    x.resgates.qtd ? `🎁 Resgates: ${x.resgates.qtd} · ${C.brl(x.resgates.usado)} em prêmio · custo ${C.brl(x.resgates.custo)} · lucro ${C.brl(x.resgates.lucro)}` : "",
+    x.proprias.qtd ? `🏠 Uso próprio/brindes: custo ${C.brl(x.proprias.custo)}` : "",
+    `💰 **Lucro real: ${C.brl(x.lucroReal)}** · no Revendi aparece ${C.brl(x.lucroRevendi)}`,
+    `📥 Compras: ${x.compras ? `**${C.brl(x.compras.total)}** (${x.compras.qtd})` : semDado}`,
+    `🏦 Entrou ${C.brl(x.entrou)} · saiu ${x.saiu === null ? semDado : C.brl(x.saiu) + ` · saldo **${C.brl(x.entrou - x.saiu)}**`}` + (x.outrasDespesas ? ` (despesas fora compras: ${C.brl(x.outrasDespesas)})` : ""),
+  ].filter(Boolean).join("\n"), 1024) };
+}
+function conteudoPosicao(periodos) {
+  const hoje = CR.hojeISO(), ym = hoje.slice(0, 7);
+  const e = new EmbedBuilder().setColor(COR).setTitle(`📊 Posição da empresa · ${C.dataBR(hoje)}`);
+  if (!posicaoRV || !temPainel()) return { embeds: [e.setDescription("Ainda não li os dados do Revendi. Use `/revendi sincronizar`.")] };
+  periodos = periodos || [[C.rotuloMes(ym, true), ym + "-01", hoje], [`Ano de ${hoje.slice(0, 4)}`, hoje.slice(0, 4) + "-01-01", hoje]];
+  for (const [t, ini, fim] of periodos) e.addFields(camposResultado("📅 " + t, Q.resultado(painelRV.todas, posicaoRV, ini, fim, clientesCota)));
+  const s = Q.situacaoAtual(painelRV.todas, posicaoRV, painelRV.produtos, hoje, clientesCota), venc = (x) => (x.vencido ? ` · ⚠️ vencido ${C.brl(x.vencido)}` : "");
+  e.addFields({ name: "📌 Hoje", value: [
+    `💳 A receber de vendas: **${C.brl(s.receber.total)}**${venc(s.receber)}`,
+    `🤝 A receber do consórcio: **${C.brl(s.receberCotas.total)}**${venc(s.receberCotas)}`,
+    `🧾 A pagar: ${s.pagar ? `**${C.brl(s.pagar.total)}**${venc(s.pagar)}` : semDado}`,
+    `🎁 Prêmios já pagos e não retirados: **${C.brl(s.premios)}**`,
+    `📦 Estoque: ${s.unidades} un · custo ${s.estoqueCusto === null ? semDado : `**${C.brl(s.estoqueCusto)}**`} · venda ${C.brl(s.estoqueVenda)}`,
+    s.liquido === null ? "" : `⚖️ **Posição: ${C.brl(s.liquido)}** (a receber de vendas + estoque a custo − a pagar − prêmios; sem o dinheiro em caixa)`,
+  ].filter(Boolean).join("\n") });
+  return { embeds: [e.setFooter({ text: "Lucro real: a cota do consórcio só vira lucro quando o prêmio é retirado, descontado o custo dos produtos" })] };
+}
+function periodoPosicao(p) {
+  const hoje = CR.hojeISO(), ym = hoje.slice(0, 7), ant = C.somarMes(ym, -1);
+  return { mes: [[C.rotuloMes(ym, true), ym + "-01", hoje]], anterior: [[C.rotuloMes(ant, true), ant + "-01", PR.somarDias(ym + "-01", -1)]],
+    ano: [[`Ano de ${hoje.slice(0, 4)}`, hoje.slice(0, 4) + "-01-01", hoje]], tudo: [["Desde o começo", "2000-01-01", hoje]] }[p];
+}
+/** Confere o consórcio do Revendi com os grupos do painel. */
+function embedConferir() {
+  const cotas = posicaoRV?.cotas || [], fora = cotas.filter((c) => !c.codigo), ligados = new Set(cotas.map((c) => c.codigo + "|" + c.membroId));
+  const semVenda = [...grupos.values()].filter((g) => C.situacao(g) === "andamento").flatMap((g) => (g.membros || []).filter((m) => !ligados.has(g.codigo + "|" + m.id)).map((m) => `${m.nome} (${g.codigo})`));
+  const por = {}; for (const c of cotas) if (c.codigo) por[c.codigo] = (por[c.codigo] || 0) + 1;
+  const linhas = (l) => curto(l.length ? l.map((x) => "• " + x).join("\n") : "Nenhuma ✅", 1024);
+  return new EmbedBuilder().setColor(fora.length || semVenda.length || posicaoRV?.conferir?.length ? AMARELO : VERDE).setTitle("🔎 Consórcio: Revendi × grupos")
+    .setDescription(cotas.length ? Object.entries(por).map(([g, n]) => `**${g}**: ${n} cota(s) ligada(s)`).join(" · ") || "Nenhuma cota ligada a grupo." : "Nenhuma cota lida do Revendi ainda.")
+    .addFields({ name: "Cota no Revendi sem grupo no painel", value: linhas(fora.map((c) => `${c.cliente} · ${C.brl(c.valor)} · ${c.pagas}/${c.total} pagas`)) },
+      { name: "No grupo, mas sem venda da cota no Revendi", value: linhas(semVenda) },
+      { name: "Paga aqui e em aberto no Revendi", value: linhas((posicaoRV?.conferir || []).map((x) => `${x.nome} · ${x.codigo} · ${C.rotuloMes(x.ym, true)}`)) });
+}
 async function desempenhoSemanal() {
   const hoje = CR.hojeISO(), fim = PR.somarDias(hoje, -1), ini = PR.somarDias(hoje, -7);
   await enviar("rvDesempenho", await relatorioDesempenho(`📈 Semana ${C.dataBR(ini).slice(0, 5)} a ${C.dataBR(fim).slice(0, 5)}`, ini, fim, PR.somarDias(ini, -7), PR.somarDias(ini, -1)));
@@ -890,6 +958,7 @@ async function desempenhoSemanal() {
 async function desempenhoMensal(ym) {
   const ini = ym + "-01", fim = PR.somarDias(C.somarMes(ym, 1) + "-01", -1), ymA = C.somarMes(ym, -1);
   await enviar("rvDesempenho", await relatorioDesempenho(`📊 ${C.rotuloMes(ym, true)} no Revendi`, ini, fim, ymA + "-01", PR.somarDias(ini, -1)));
+  await enviar("rvDesempenho", conteudoPosicao([[C.rotuloMes(ym, true), ini, fim]]));
 }
 
 async function rotinasRevendi(h) {
@@ -900,6 +969,7 @@ async function rotinasRevendi(h) {
     estado.rvPainelVisto = painelRV.atualizadoEm;
     await painelEntregas().catch((e) => log("entregas: " + e.message));
     await painelEstoque().catch((e) => log("estoque: " + e.message));
+    if (posicaoRV) await painelFixo("rvDesempenho", conteudoPosicao(), ":posicao", true).catch((e) => log("posição: " + e.message));
   }
   if (h.hora < 8 || h.hora >= 21) return;
   if (estado.rvAniv !== h.data) { estado.rvAniv = h.data; salvar(); await aniversariosDoDia(h.diaSemana === 1 || !estado.rvAnivSemana).catch((e) => log("aniversários: " + e.message)); estado.rvAnivSemana = true; }
@@ -1576,7 +1646,7 @@ function conteudoCentral() {
   return { embeds: [e], components: [
     new ActionRowBuilder().addComponents(b("hoje", "Vendas de hoje", "🛍️", ButtonStyle.Primary), b("semana", "Semana", "📈"), b("mes", "Mês", "📊"), b("crediario", "Crediário", "💳")),
     new ActionRowBuilder().addComponents(b("estoque", "Estoque", "📦"), b("entregas", "Entregas", "🚚"), b("aniv", "Aniversários", "🎂"), b("sumidas", "Sumidas", "💌")),
-    new ActionRowBuilder().addComponents(b("grupos", "Consórcio", "🤝"), b("atrasados", "Atrasados", "⚠️"), b("sync", "Atualizar Revendi", "🔄", ButtonStyle.Success)),
+    new ActionRowBuilder().addComponents(b("grupos", "Consórcio", "🤝"), b("atrasados", "Atrasados", "⚠️"), b("posicao", "Posição da empresa", "📊", ButtonStyle.Primary), b("sync", "Atualizar Revendi", "🔄", ButtonStyle.Success)),
   ] };
 }
 async function centralFixa() {
@@ -1962,6 +2032,8 @@ async function comando(i) {
       if (lista.length) e.addFields({ name: "Vendas", value: curto(lista.map((v) => `• ${C.dataBR(v.data).slice(0, 5)} · ${curto(v.cliente, 30)} · ${C.brl(v.valor)} · ${PR.ROTULO_PAG[PR.situacaoPagamento(v)]}`).join("\n"), 1024) });
       return i.editReply(rel);
     }
+    if (sub === "posicao") return i.reply({ ...EFEMERA, ...V.decorar(conteudoPosicao(periodoPosicao(i.options.getString("periodo")))) });
+    if (sub === "consorcio") return i.reply({ ...EFEMERA, embeds: [embedConferir()] });
     if (sub === "entregas") { await i.deferReply(EFEMERA); await painelEntregas(); return i.editReply({ content: `Painel atualizado em <#${estado.canais?.rvEntregas}>.` }); }
     if (sub === "estoque") { estado.rvFixos = { ...(estado.rvFixos || {}), rvEstoque: { ...(estado.rvFixos?.rvEstoque || {}), marca: "" } }; await i.deferReply(EFEMERA); await painelEstoque(); return i.editReply({ content: `Painel atualizado em <#${estado.canais?.rvEstoque}>.` }); }
     if (sub === "aniversarios") return i.reply({ ...EFEMERA, embeds: [embedAniv30()] });
@@ -2387,6 +2459,7 @@ async function componente(i) {
     if (acao === "estoque") return i.reply({ ...EFEMERA, ...conteudoEstoque() });
     if (acao === "entregas") return i.reply({ ...EFEMERA, ...conteudoEntregas() });
     if (acao === "aniv") return i.reply({ ...EFEMERA, embeds: [embedAniv30()] });
+    if (acao === "posicao") return i.reply({ ...EFEMERA, ...V.decorar(conteudoPosicao()) });
     if (acao === "crediario") return i.reply({ ...EFEMERA, embeds: [embedCrediario()] });
     if (acao === "sumidas") {
       const l = PR.paraReativar(painelRV.vendas, hoje, 60).slice(0, 25);

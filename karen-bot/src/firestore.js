@@ -155,13 +155,13 @@ export async function leadsDesde(desdeISO, limite = 200) {
 }
 
 /** Lê, altera e grava com conferência de versão; tenta de novo se o painel mexeu no meio. */
-export async function alterarConsorcio(id, alterar, tentativas = 4) {
+export async function alterarConsorcio(id, alterar, por = "bot-discord", tentativas = 4) {
   for (let i = 0; i < tentativas; i++) {
     const atual = await obter("consorcios", id);
     if (!atual) throw new Error("grupo não encontrado");
     const membros = alterar(structuredClone(atual.membros || []), atual);
     if (!membros) return atual;
-    try { return await atualizar("consorcios", id, { membros, atualizadoEm: new Date().toISOString(), atualizadoPor: "bot-discord" }, atual._atualizado); }
+    try { return await atualizar("consorcios", id, { membros, atualizadoEm: new Date().toISOString(), atualizadoPor: por }, atual._atualizado); }
     catch (e) { if (e.status !== 400 && e.status !== 409 && e.status !== 412) throw e; }
   }
   throw new Error("o grupo foi alterado ao mesmo tempo no painel; tente de novo");
