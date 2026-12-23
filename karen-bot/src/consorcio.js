@@ -105,6 +105,14 @@ export function mensagemLembrete(g, m, ym) {
 }
 /** Último dia do mês em que o vencimento cai (vencimento maior que o mês = último dia). */
 export const diaVencimento = (g, ano, mes) => Math.min(Number(g.vencimento) || 10, new Date(ano, mes, 0).getDate());
+/** Mês (AAAA-MM) da parcela que vence daqui a `dias`, ou "". Vale na virada do mês (vencimento dia 1 ou 2). */
+export function parcelaVencendoEm(g, hojeISO, dias = 2) {
+  const alvo = new Date(Date.parse(hojeISO + "T12:00:00Z") + dias * 864e5).toISOString().slice(0, 10);
+  const [ano, mes, dia] = alvo.split("-").map(Number), ym = alvo.slice(0, 7);
+  return dia === diaVencimento(g, ano, mes) && mesesDo(g).includes(ym) ? ym : "";
+}
+/** Quem deve parcela já vencida, em grupo em andamento ou encerrado: [{ g, m, r }]. */
+export const devedores = (gs) => ordenarGrupos(gs).filter((g) => situacao(g) !== "formando").flatMap((g) => resumoGrupo(g).comAtraso.map(({ m, r }) => ({ g, m, r })));
 /** Normaliza telefone para comparar (últimos 11 dígitos). */
 export const chaveTel = (v) => soNumeros(v).slice(-11);
 /** Dados públicos dos grupos (sem nomes nem telefones), no mesmo formato do painel. */

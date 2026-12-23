@@ -117,6 +117,13 @@ export async function obter(colecao, id) {
   return d ? doc(d) : null;
 }
 
+/** Lê só alguns campos (não baixa o documento inteiro). */
+export async function obterCampos(colecao, id, campos) {
+  const q = new URLSearchParams(campos.map((c) => ["mask.fieldPaths", c]));
+  const d = await chamar(`${API}/${BASE}/${colecao}/${encodeURIComponent(id)}?${q}`);
+  return d ? doc(d) : null;
+}
+
 /** Atualiza só os campos informados. `versao` (updateTime lido) evita sobrescrever mudança do painel. */
 export async function atualizar(colecao, id, campos, versao) {
   const q = new URLSearchParams();

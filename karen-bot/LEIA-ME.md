@@ -132,7 +132,7 @@ se ela mudar, a sincronização para e avisa em #logs-do-bot, e o resto do bot s
 ### Categoria 🛍️ REVENDI no Discord (criada sozinha ao atualizar)
 | Canal | O quê |
 | --- | --- |
-| **#vendas** | Cada venda nova lançada no Revendi: cliente, itens, valor, pagamento, lucro e entrega, com botão **Agradecer no WhatsApp** |
+| **#vendas** | Cada venda nova lançada no Revendi: cliente, itens, valor, pagamento, lucro e entrega, com botão **Agradecer no WhatsApp**. O cartão se atualiza quando a venda é paga ou entregue no Revendi |
 | **#crediario** | Todo dia às 9h: parcelas que vencem hoje e atrasadas, com cobrança pronta no WhatsApp |
 | **#entregas** | Painel fixo (se atualiza sozinho) com as vendas não entregues e há quantos dias esperam; menu para combinar a entrega |
 | **#estoque** | Painel fixo: vencendo em 60 dias, esgotados que vendem (repor) e parados há 90 dias (ideia de promoção) |

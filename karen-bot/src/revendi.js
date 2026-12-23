@@ -14,6 +14,7 @@
 // E-mail e senha ficam SÓ no .env do PC (REVENDI_EMAIL / REVENDI_SENHA). Use o usuário de integração (só leitura).
 import fs from "node:fs";
 import path from "node:path";
+import { gzipSync, gunzipSync } from "node:zlib";
 import * as db from "./firestore.js";
 import { agoraSP } from "./consorcio.js";
 
@@ -25,19 +26,20 @@ const INTERVALO = Math.max(15, Number(process.env.REVENDI_MINUTOS || 30)) * 6000
 const DDD_PADRAO = String(process.env.REVENDI_DDD_PADRAO || "33");
 const DIAS_ATRAS = 180, DIAS_FRENTE = 150; // janela de vencimentos lida a cada sincronização
 const UA = "karen-bot";
+const limite = () => ({ signal: AbortSignal.timeout(30000) }); // sem resposta em 30 s: desiste em vez de travar o ciclo
 const ARQ = path.join(process.env.KAREN_BOT_DATA || path.resolve("dados"), "revendi-sessao.json");
 const CREDIARIO = new Set(["installment_credit", "fiado"]);
 
-let ultima = 0, ultimoErro = "", ultimoOk = "";
+let ultima = 0, ultimoErro = "", ultimoOk = "", erroPainel = "";
 let sessao = (() => { try { return JSON.parse(fs.readFileSync(ARQ, "utf8")); } catch { return null; } })();
 const guardar = () => { try { fs.writeFileSync(ARQ, JSON.stringify(sessao)); } catch {} };
 
 export const revendiAtivo = () => ATIVO && Boolean(EMAIL && SENHA);
-export const estadoRevendi = () => ({ ativo: revendiAtivo(), ultimaTentativa: ultima ? new Date(ultima).toISOString() : "", ultimoOk, ultimoErro });
+export const estadoRevendi = () => ({ ativo: revendiAtivo(), ultimaTentativa: ultima ? new Date(ultima).toISOString() : "", ultimoOk, ultimoErro: ultimoErro || erroPainel });
 
 // ---------------------------------------------------------------- autenticação
 async function login() {
-  const r = await fetch(`${BASE_URL}/auth/password`, {
+  const r = await fetch(`${BASE_URL}/auth/password`, { ...limite(),
     method: "POST", headers: { "content-type": "application/json", "user-agent": UA },
     body: JSON.stringify({ username: EMAIL, password: SENHA }),
   });
@@ -49,7 +51,7 @@ async function login() {
 }
 async function renovar() {
   if (!sessao?.refresh || Date.now() > sessao.refreshExpira - 3600e3) return login();
-  const r = await fetch(`${BASE_URL}/auth/refresh-token`, {
+  const r = await fetch(`${BASE_URL}/auth/refresh-token`, { ...limite(),
     method: "POST", headers: { "content-type": "application/json", "user-agent": UA },
     body: JSON.stringify({ refresh_token: sessao.refresh }),
   });
@@ -63,7 +65,7 @@ async function get(caminho, params = {}) {
   else if (Date.now() - (sessao.tokenEm || 0) > 22 * 3600e3) await renovar(); // token vale 1 dia: renova antes
   const url = new URL(BASE_URL + caminho);
   for (const [k, v] of Object.entries(params)) if (v !== undefined) url.searchParams.set(k, String(v));
-  const pedir = () => fetch(url, { headers: { authorization: `Bearer ${sessao.token}`, "user-agent": UA, accept: "application/json" } });
+  const pedir = () => fetch(url, { ...limite(), headers: { authorization: `Bearer ${sessao.token}`, "user-agent": UA, accept: "application/json" } });
   let r = await pedir();
   if (r.status === 401) { await renovar(); r = await pedir(); }
   if (!r.ok) throw new Error(`GET ${caminho} falhou (${r.status})`);
@@ -71,26 +73,29 @@ async function get(caminho, params = {}) {
 }
 
 // ---------------------------------------------------------------- consultas (iguais ao exemplo do suporte)
-async function listarParcelas(inicio, fim) {
-  const limit = 100, todas = [];
+/** Junta a página na lista sem repetir (a lista pode andar durante a leitura). Devolve quantos eram novos. */
+function juntar(mapa, pagina) { const antes = mapa.size; for (const x of pagina) mapa.set(String(x.id), x); return mapa.size - antes; }
+/** Todos os recebimentos de vendas (crediário, Pix, cartão…) com vencimento no período. */
+async function listarRecebimentos(inicio, fim) {
+  const limit = 100, todas = new Map();
   for (let page = 1; page <= 100; page++) {
     const d = await get("/financial-v2/transactions", { type: "income", categoryId: "sales", periodType: "custom",
       dateFrom: inicio.toISOString(), dateTo: fim.toISOString(), dateReference: "due", status: "all", page, limit });
     if (!d || !Array.isArray(d.rows)) throw new Error("o Revendi mudou o formato das parcelas");
-    todas.push(...d.rows);
-    if (todas.length >= Number(d.totalRecords || 0) || d.rows.length === 0) break;
+    const novos = juntar(todas, d.rows), total = Number(d.totalRecords) || 0;
+    if (!novos || (total && todas.size >= total)) break; // sem totalRecords, lê até acabar
   }
-  return todas.filter((p) => CREDIARIO.has(p.payment_method));
+  return [...todas.values()];
 }
 async function listarVendas(inicio, fim) {
-  const limit = 100, todas = [];
-  for (let offset = 0; offset < 10000; offset += limit) {
+  const limit = 100, todas = new Map();
+  for (let offset = 0; offset < 10000;) {
     const pagina = await get("/sales-v2", { start: inicio.toISOString(), end: fim.toISOString(), limit, offset });
     if (!Array.isArray(pagina)) throw new Error("o Revendi mudou o formato das vendas");
-    todas.push(...pagina);
-    if (pagina.length < limit) break;
+    if (!juntar(todas, pagina)) break;
+    offset += pagina.length;
   }
-  return todas;
+  return [...todas.values()];
 }
 
 async function listarClientes() {
@@ -149,6 +154,8 @@ export function normalizarTelefone(v) {
 }
 const dia = (iso) => {
   if (!iso) return "";
+  // Só a data, ou meia-noite UTC em ponto, é um dia sem hora: converter para São Paulo voltaria um dia.
+  if (/^\d{4}-\d{2}-\d{2}(T00:00:00(\.0+)?Z)?$/.test(iso)) return iso.slice(0, 10);
   const t = Date.parse(iso);
   return Number.isNaN(t) ? String(iso).slice(0, 10) : new Date(t).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
 };
@@ -168,6 +175,12 @@ export function converterParcelas(rows) {
   }
   return out;
 }
+/** Quanto já foi pago de cada venda, somando os recebimentos: { idDaVenda: valor }. */
+export function pagoPorVenda(rows) {
+  const out = {};
+  for (const p of rows) if (p.paid && p.sale_id) out[p.sale_id] = Math.round(((out[p.sale_id] || 0) + (Number(p.amount) || 0)) * 100) / 100;
+  return out;
+}
 export function totaisPorDia(vendas) {
   const dias = {};
   for (const v of vendas) {
@@ -180,20 +193,33 @@ export function totaisPorDia(vendas) {
 }
 
 // ---------------------------------------------------------------- painel (vendas, clientes, estoque)
+// O documento do Firebase aceita até 1 MB. Perto disso o retrato vai compactado (campo gz) em vez de falhar.
+export function fecharPainel(painel, maximo = 850000) {
+  const json = JSON.stringify(painel);
+  return Buffer.byteLength(json) <= maximo ? { json, gz: "" } : { json: "", gz: gzipSync(json).toString("base64") };
+}
+export function abrirPainel(d) {
+  const json = d?.gz ? gunzipSync(Buffer.from(d.gz, "base64")).toString("utf8") : d?.json;
+  return json ? JSON.parse(json) : null;
+}
 const DIAS_VENDAS = 400, DIAS_ITENS = 120;
 /** Lê clientes, estoque e vendas do último ano (com os itens das vendas dos últimos 120 dias) e grava
  *  um retrato em ti/base/botKaren/revendiPainel. Os itens já lidos ficam em cache (só relê se a venda mudou). */
-async function montarPainel(agora, log) {
-  const anterior = await db.obter("botKaren", "revendiPainel").catch(() => null);
-  let cache = new Map();
-  try { cache = new Map((JSON.parse(anterior?.json || "{}").vendas || []).filter((v) => v.itens).map((v) => [v.id, v])); } catch {}
+async function montarPainel(agora, log, pagos = {}) {
+  let antes = null;
+  try { antes = abrirPainel(await db.obter("botKaren", "revendiPainel")); } catch {}
+  const cache = new Map((antes?.vendas || []).filter((v) => v.itens).map((v) => [v.id, v]));
   const [clientes, produtos, vendasRaw] = await Promise.all([
-    listarClientes(), listarProdutos(), listarVendas(new Date(agora.getTime() - DIAS_VENDAS * 864e5), agora)]);
+    listarClientes(), listarProdutos(), listarVendas(new Date(agora.getTime() - DIAS_VENDAS * 864e5), new Date(agora.getTime() + 864e5))]);
+  // Lista vazia onde havia dados é falha de leitura: mantém o retrato anterior em vez de zerar os painéis.
+  for (const [nome, nova, velha] of [["clientes", clientes, antes?.clientes], ["estoque", produtos, antes?.produtos], ["vendas", vendasRaw, antes?.vendas]])
+    if (!nova.length && velha?.length > 10) throw new Error(`o Revendi devolveu a lista de ${nome} vazia`);
   const limiteItens = dia(new Date(agora.getTime() - DIAS_ITENS * 864e5).toISOString());
   const vendas = [];
   let lidas = 0;
   for (const raw of vendasRaw) {
     const v = converterVenda(raw);
+    v.pago = Math.max(v.pago, Math.min(v.valor, pagos[v.id] || 0)); // parcelas baixadas no financeiro também contam
     const c = cache.get(v.id);
     if (c && c.atualizadaEm === v.atualizadaEm && c.itens.every((it) => "foto" in it)) v.itens = c.itens;
     else if (v.data >= limiteItens && lidas < 80) {
@@ -204,7 +230,7 @@ async function montarPainel(agora, log) {
   }
   vendas.sort((a, b) => b.data.localeCompare(a.data) || b.criadaEm.localeCompare(a.criadaEm));
   const fotosAntes = new Map();
-  try { for (const p of JSON.parse(anterior?.json || "{}").produtos || []) if (p.foto !== undefined) fotosAntes.set(p.id, p); } catch {}
+  for (const p of antes?.produtos || []) if (p.foto !== undefined) fotosAntes.set(p.id, p);
   const prods = produtos.map(converterProduto);
   let buscas = 0;
   for (const p of prods) {
@@ -225,7 +251,7 @@ async function montarPainel(agora, log) {
   }
   const painel = { atualizadoEm: agora.toISOString(), clientes: clientes.filter((c) => !c.deleted).map(converterCliente),
     produtos: prods, vendas };
-  await db.definir("botKaren", "revendiPainel", { json: JSON.stringify(painel), atualizadoEm: painel.atualizadoEm });
+  await db.definir("botKaren", "revendiPainel", { ...fecharPainel(painel), atualizadoEm: painel.atualizadoEm });
   if (lidas) log(`Revendi: painel atualizado (${vendas.length} vendas, ${painel.clientes.length} clientes, ${painel.produtos.length} produtos; ${lidas} venda(s) detalhada(s))`);
 }
 
@@ -248,6 +274,10 @@ export async function buscarCatalogo(texto, limite = 10) {
   return lista.sort((a, b) => Number(b.codigo === cod) - Number(a.codigo === cod)).slice(0, limite);
 }
 
+let parcelasLidas = null, leiturasSuspeitas = 0;
+/** Parcelas da última sincronização deste PC (uma vez só): evita reler a coleção inteira do Firebase. */
+export function pegarParcelas() { const p = parcelasLidas; parcelasLidas = null; return p; }
+
 /** Faz a próxima sincronização rodar já (comando /revendi sincronizar). */
 export function forcarSincronizacao() { ultima = 0; }
 
@@ -258,9 +288,15 @@ export async function sincronizarRevendi(log) {
   ultima = Date.now();
   try {
     const agora = new Date();
-    const inicio = new Date(agora.getTime() - DIAS_ATRAS * 864e5), fim = new Date(agora.getTime() + DIAS_FRENTE * 864e5);
-    const novas = converterParcelas(await listarParcelas(inicio, fim));
-    const atuais = new Map((await db.listar("crediario")).filter((p) => p.origem === "revendi").map((p) => [p.id, p]));
+    const todasAtuais = await db.listar("crediario");
+    const atuais = new Map(todasAtuais.filter((p) => p.origem === "revendi").map((p) => [p.id, p]));
+    // A janela volta até a parcela em aberto mais antiga: senão, quem paga com mais de 180 dias de atraso ficava devendo para sempre.
+    let inicio = new Date(agora.getTime() - DIAS_ATRAS * 864e5);
+    const fim = new Date(agora.getTime() + DIAS_FRENTE * 864e5);
+    for (const p of atuais.values()) { const t = Date.parse(p.vencimento + "T00:00:00Z") - 864e5; if (!p.pagoEm && t < inicio.getTime()) inicio = new Date(t); }
+    const recebimentos = await listarRecebimentos(inicio, fim);
+    const novas = converterParcelas(recebimentos.filter((p) => CREDIARIO.has(p.payment_method)));
+    const final = new Map(todasAtuais.map((p) => [p.id, p]));
     const vistos = new Set();
     let gravadas = 0, removidas = 0;
     for (const p of novas) {
@@ -270,20 +306,28 @@ export async function sincronizarRevendi(log) {
       const campos = { ...p, origem: "revendi" };
       if (a && Object.keys(campos).every((k) => String(a[k] ?? "") === String(campos[k]))) continue;
       await db.definir("crediario", id, { ...campos, sincronizadoEm: agora.toISOString() });
+      final.set(id, { ...(a || {}), id, ...campos });
       gravadas++;
     }
     // Parcelas da janela que sumiram do Revendi (venda apagada ou forma de pagamento trocada).
     const ini = dia(inicio.toISOString()), fimD = dia(fim.toISOString());
-    for (const [id, a] of atuais) {
-      if (!vistos.has(id) && a.vencimento >= ini && a.vencimento <= fimD) { await db.remover("crediario", id); removidas++; }
-    }
+    const sumidas = [...atuais].filter(([id, a]) => !vistos.has(id) && a.vencimento > ini && a.vencimento < fimD).map(([id]) => id);
+    // Mais da metade sumindo de uma vez parece leitura incompleta: só apaga se continuar assim na terceira leitura.
+    leiturasSuspeitas = sumidas.length > 10 && sumidas.length > novas.length ? leiturasSuspeitas + 1 : 0;
+    if (leiturasSuspeitas === 1 || leiturasSuspeitas === 2) log(`Revendi: ${sumidas.length} parcelas sumiram de uma vez; não apaguei nada, confiro na próxima leitura`);
+    else for (const id of sumidas) { await db.remover("crediario", id); final.delete(id); removidas++; }
+    parcelasLidas = [...final.values()];
     // Vendas: só totais por dia dos últimos 40 dias (para o resumo e o relatório).
     try {
-      const vendas = await listarVendas(new Date(agora.getTime() - 40 * 864e5), agora);
+      const vendas = await listarVendas(new Date(agora.getTime() - 40 * 864e5), new Date(agora.getTime() + 864e5));
       await db.definir("botKaren", "revendiVendas", { dias: JSON.stringify(totaisPorDia(vendas)), atualizadoEm: agora.toISOString() });
     } catch (e) { log("Revendi (vendas): " + e.message); }
-    try { await montarPainel(agora, log); }
-    catch (e) { log("Revendi (painel): " + e.message); }
+    // Se o painel falha, vendas/entregas/estoque ficam parados no Discord: avisa (uma vez por erro) em #logs-do-bot.
+    try { await montarPainel(agora, log, pagoPorVenda(recebimentos)); if (erroPainel) log("Revendi: painel de vendas voltou a funcionar"); erroPainel = ""; }
+    catch (e) {
+      const m = "vendas, entregas e estoque não atualizaram: " + e.message;
+      log((erroPainel !== m ? "⚠️ " : "") + "Revendi: " + m); erroPainel = m;
+    }
     if (ultimoErro) log("Revendi: sincronização voltou a funcionar");
     ultimoErro = ""; ultimoOk = agora.toISOString();
     if (gravadas || removidas) log(`Revendi: ${gravadas} parcela(s) atualizada(s)` + (removidas ? `, ${removidas} removida(s)` : ""));
@@ -291,6 +335,7 @@ export async function sincronizarRevendi(log) {
   } catch (e) {
     const primeira = ultimoErro !== e.message;
     ultimoErro = e.message;
+    if (primeira && !/login/.test(e.message)) ultima = Date.now() - INTERVALO + 5 * 60000; // falha passageira: tenta de novo em 5 min
     if (primeira) log("⚠️ Revendi: " + e.message + " (o resto do bot continua normal)");
     return false;
   }

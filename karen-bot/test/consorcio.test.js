@@ -46,3 +46,16 @@ test("lembrete, vencimento e dados públicos", () => {
   assert.equal(C.chaveTel("+55 (33) 99999-9999"), "33999999999");
   assert.ok(C.agoraSP().diaSemana >= 0 && C.agoraSP().diaSemana <= 6);
 });
+
+test("lembrete 2 dias antes vale na virada do mês e no primeiro mês do grupo", async () => {
+  const C = await import("../src/consorcio.js"), g = { inicio: "2027-01", parcelas: 3, vencimento: 1 };
+  assert.equal(C.parcelaVencendoEm(g, "2026-12-30"), "2027-01");
+  assert.equal(C.parcelaVencendoEm(g, "2026-12-29"), "");
+  assert.equal(C.parcelaVencendoEm(g, "2027-03-30"), ""); // abril já não tem parcela
+  assert.equal(C.parcelaVencendoEm({ ...g, vencimento: 10 }, "2027-02-08"), "2027-02");
+});
+test("grupo encerrado com dívida continua entre os devedores", async () => {
+  const C = await import("../src/consorcio.js");
+  const g = { codigo: "G1", inicio: "2025-01", parcelas: 2, valorParcela: 50, membros: [{ nome: "Ana", pagos: { "2025-01": "x" } }, { nome: "Bia", pagos: { "2025-01": "x", "2025-02": "x" } }] };
+  assert.deepEqual(C.devedores([g, { codigo: "G9", inicio: "2099-01", parcelas: 2, membros: [{ nome: "Z" }] }]).map((d) => d.m.nome + d.r.atrasadas), ["Ana2025-02"]);
+});
