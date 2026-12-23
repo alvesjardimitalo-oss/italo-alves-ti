@@ -10,7 +10,10 @@ import * as C from "./consorcio.js";
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const soma = (xs, f) => r2(xs.reduce((t, x) => t + (Number(f(x)) || 0), 0));
 const sem = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
-const RE_COTA = /\bcota\b|consorcio/;
+const RE_COTA = /^cota\b/;                       // "Cota Consórcio 50,00"
+const RE_CREDITO = /credito.*conso?r?cio/;      // item "Crédito Consórcio" usado em retiradas antigas
+const RE_CONSORCIO = /consor?cio/;              // a observação às vezes vem "consócio"
+const simbolico = (v) => v.valor <= 0.05;       // retirada lançada por R$ 0,00, 0,01 ou 0,02
 
 /** A venda é uma cota do consórcio? Sem os itens lidos: lucro igual ao valor (só a cota tem custo zero). */
 export function ehCota(v) {
@@ -20,8 +23,8 @@ export function ehCota(v) {
 /** "cota" | "resgate" | "propria" (saiu por R$ 0,00: uso próprio, brinde) | "normal" */
 export function tipoVenda(v, clientesComCota = new Set()) {
   if (ehCota(v)) return "cota";
-  if (/consorcio/.test(sem(v.obs))) return "resgate";
-  if (v.valor < 0.01) return clientesComCota.has(chaveCliente(v)) ? "resgate" : "propria";
+  if (RE_CONSORCIO.test(sem(v.obs)) || v.itens?.some((it) => RE_CREDITO.test(sem(it.nome)))) return "resgate";
+  if (simbolico(v)) return clientesComCota.has(chaveCliente(v)) ? "resgate" : "propria";
   return "normal";
 }
 export const chaveCliente = (x) => C.chaveTel(x.whatsapp) || sem(x.cliente || x.nome);
@@ -107,10 +110,22 @@ const bruto = (v) => (v.itens?.length ? soma(v.itens, (it) => it.preco * it.qtd)
 export function premioUsado(v) {
   const usado = Math.max(r2(bruto(v) - v.valor), v.desconto || 0);
   if (usado > 0.009) return usado;
-  // Resgates antigos sem o desconto lançado: o valor escrito na observação; sem isso, ao menos o custo dos produtos.
-  const m = sem(v.obs).match(/consorcio\s*(?:de\s*)?(?:r\$\s*)?(\d+(?:\.\d{3})*(?:,\d{2})?)/);
-  return m ? r2(m[1].replace(/\./g, "").replace(",", ".")) : Math.max(0, r2(-v.lucro));
+  // Resgates sem o desconto lançado: o que a Karen escreveu na observação; sem isso, estima pelo custo dos produtos.
+  const obs = sem(v.obs), N = "(?:r\\$\\s*)?(\\d+(?:\\.\\d{3})*(?:,\\d{1,2})?)", num = (m) => (m ? Number(m[1].replace(/\./g, "").replace(",", ".")) : 0);
+  const compra = num(obs.match(new RegExp("valor da (?:compra|venda) " + N)));
+  if (compra > v.valor) return r2(compra - v.valor);
+  const escrito = num(obs.match(new RegExp("consor?cio (?:de )?" + N))) || num(obs.match(new RegExp(N + " (?:reais )?(?:(?:do|de) )?consor?cio"))) || num(obs.match(new RegExp("credito (?:de )?" + N)));
+  return escrito || Math.max(0, r2(-v.lucro / RAZAO_PADRAO));
 }
+const RAZAO_PADRAO = 0.81; // custo dos produtos ÷ valor do prêmio, medido em 21 retiradas completas (23/12/2026)
+const custoCompleto = (v) => Boolean(v.itens?.length) && v.itens.every((it) => it.custo > 0);
+/** Quanto custa, em média, cada R$ 1 de prêmio (só retiradas com o custo de todos os produtos). */
+export function razaoCusto(resgates) {
+  const l = resgates.filter(custoCompleto), v = soma(l, (x) => premioUsado(x) + x.valor);
+  return l.length >= 5 && v > 0 ? Math.min(1, soma(l, (x) => x.valor - x.lucro) / v) : RAZAO_PADRAO;
+}
+/** Custo da retirada; faltando o custo de algum produto, estima pela média. */
+const custoResgate = (v, razao) => { const c = r2(v.valor - v.lucro); return custoCompleto(v) ? c : Math.max(c, r2((premioUsado(v) + v.valor) * razao)); };
 
 /** Resultado de um período. `d` = { recebimentos, despesas, compras } (despesas/compras null = o Revendi não deixou ler). */
 export function resultado(vendas, d, inicio, fim, clientes = clientesDasCotas(vendas)) {
@@ -120,13 +135,15 @@ export function resultado(vendas, d, inicio, fim, clientes = clientesDasCotas(ve
   const normais = de("normal"), cotas = de("cota"), resgates = de("resgate"), proprias = de("propria");
   const idsCota = new Set(vendas.filter(ehCota).map((v) => v.id));
   const custo = (l) => soma(l, (v) => v.valor - v.lucro);
+  const razao = razaoCusto(vendas.filter((v) => tipoVenda(v, clientes) === "resgate"));
+  const custoRes = soma(resgates, (v) => custoResgate(v, razao)), semCusto = resgates.filter((v) => !custoCompleto(v)).length;
   const usado = soma(resgates, premioUsado), pagos = (d.recebimentos || []).filter((r) => no(r.pago));
-  const lucroVendas = soma(normais, (v) => v.lucro), lucroConsorcio = r2(usado + soma(resgates, (v) => v.lucro));
+  const lucroVendas = soma(normais, (v) => v.lucro), lucroConsorcio = r2(usado + soma(resgates, (v) => v.valor) - custoRes);
   const saidas = d.despesas?.filter((x) => no(x.pago));
   return {
     vendas: { qtd: normais.length, total: soma(normais, (v) => v.valor), custo: custo(normais), lucro: lucroVendas },
     cotas: { qtd: cotas.length, total: soma(cotas, (v) => v.valor), recebido: soma(pagos.filter((r) => idsCota.has(r.venda)), (r) => r.valor) },
-    resgates: { qtd: resgates.length, usado, custo: custo(resgates), lucro: lucroConsorcio },
+    resgates: { qtd: resgates.length, usado, custo: custoRes, lucro: lucroConsorcio, semCusto },
     proprias: { qtd: proprias.length, custo: custo(proprias) },
     lucroReal: r2(lucroVendas + lucroConsorcio - custo(proprias)),
     lucroRevendi: soma(vs, (x) => x.v.lucro),
@@ -150,4 +167,36 @@ export function situacaoAtual(vendas, d, produtos, hoje, clientes = clientesDasC
   const estoqueCusto = d.estoqueCusto ?? null, premios = Math.max(0, r2(pagoCotas - retirado));
   return { receber, receberCotas, pagar, premios, estoqueCusto, estoqueVenda, unidades: produtos.reduce((t, p) => t + Math.max(0, p.unidades), 0),
     liquido: pagar && estoqueCusto !== null ? r2(receber.total + estoqueCusto - pagar.total - premios) : null };
+}
+
+/** Análise do negócio: lucro provável, caixa dos próximos meses, risco do consórcio e o que pede atenção.
+ *  Lucro provável = tudo o que foi vendido − o que saiu do estoque (compras − estoque) − custo dos prêmios ainda não retirados. */
+export function analise(vendas, d, produtos, hoje, clientes = clientesDasCotas(vendas)) {
+  const tipos = vendas.map((v) => ({ v, t: tipoVenda(v, clientes) })), de = (t) => tipos.filter((x) => x.t === t).map((x) => x.v);
+  const cotas = de("cota"), resgates = de("resgate"), normais = de("normal"), idsCota = new Set(cotas.map((v) => v.id));
+  const razao = razaoCusto(resgates), pendente = Math.max(0, r2(soma(cotas, (v) => v.valor) - soma(resgates, premioUsado)));
+  const vendido = soma(vendas, (v) => v.valor);
+  const saiu = d.compras && d.estoqueCusto !== null && d.estoqueCusto !== undefined ? r2(soma(d.compras, (c) => c.total) - d.estoqueCusto) : null;
+  const lucro = saiu === null ? null : r2(vendido - saiu - pendente * razao);
+  const abertos = (d.recebimentos || []).filter((r) => !r.pago), pagar = (d.despesas || []).filter((x) => !x.pago);
+  const recebido = (d.recebimentos || []).filter((r) => r.pago), ym = hoje.slice(0, 7);
+  const meses = Array.from({ length: 5 }, (_, n) => C.somarMes(ym, n)).map((m, n) => {
+    const no = (x) => (n === 0 ? x.venc.slice(0, 7) <= m : x.venc.slice(0, 7) === m);
+    const consorcio = soma(abertos.filter((r) => idsCota.has(r.venda) && no(r)), (r) => r.valor), avulsas = soma(abertos.filter((r) => !idsCota.has(r.venda) && no(r)), (r) => r.valor);
+    const sai = soma(pagar.filter(no), (x) => x.valor);
+    return { ym: m, consorcio, avulsas, sai, saldo: r2(consorcio + avulsas - sai) };
+  });
+  // Quem já retirou nesta cota (retirada depois da venda da cota) e ainda tem parcela a pagar.
+  const retirou = (c) => resgates.some((v) => chaveCliente(v) === chaveCliente(c) && v.data >= c.data);
+  const cotaDe = new Map(cotas.map((c) => [c.id, c])), risco = soma(abertos.filter((r) => cotaDe.has(r.venda) && retirou(cotaDe.get(r.venda))), (r) => r.valor);
+  const ultimaCota = abertos.filter((r) => idsCota.has(r.venda)).map((r) => r.venc.slice(0, 7)).sort().at(-1) || "";
+  const mes3 = C.somarMes(ym, -2) + "-01", rec = normais.filter((v) => v.data >= mes3), margem = (l) => { const t = soma(l, (v) => v.valor); return t ? Math.round((soma(l, (v) => v.lucro) / t) * 100) : 0; };
+  const totRec = soma(recebido, (r) => r.valor);
+  return { razao, vendido, lucro, margemReal: lucro === null || !vendido ? 0 : Math.round((lucro / vendido) * 100), lucroRevendi: soma(vendas, (v) => v.lucro), premiosPendentes: pendente, custoPendente: r2(pendente * razao),
+    parteConsorcio: totRec ? Math.round((soma(recebido.filter((r) => idsCota.has(r.venda)), (r) => r.valor) / totRec) * 100) : 0,
+    caixaEsperado: d.despesas ? r2(totRec - soma(d.despesas.filter((x) => x.pago), (x) => x.valor)) : null,
+    meses: d.despesas ? meses : null, risco, ultimaCota, margem3: margem(rec), qtd3: rec.length,
+    atrasados: abertos.filter((r) => r.valor > 0 && r.venc < hoje).length, vencido: soma(abertos.filter((r) => r.venc < hoje), (r) => r.valor), pagarVencido: soma(pagar.filter((x) => x.venc < hoje), (x) => x.valor),
+    abaixoCusto: rec.filter((v) => v.lucro < -0.01), semCusto: resgates.filter((v) => !custoCompleto(v)).length,
+    custoEstranho: produtos.filter((p) => p.unidades > 0 && p.preco > 0 && p.custo > p.preco * 1.2) };
 }
