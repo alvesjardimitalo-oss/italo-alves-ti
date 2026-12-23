@@ -300,3 +300,16 @@ export function conferencia(vendas, d, grupos) {
     semVenda: grupos.filter((g) => C.situacao(g) === "andamento").flatMap((g) => (g.membros || []).filter((m) => !ligados.has(g.codigo + "|" + m.id)).map((m) => ({ nome: m.nome, codigo: g.codigo }))),
     divergentes: (d?.conferir || []).filter((x) => x.ym >= INICIO_ABERTO.slice(0, 7)) };
 }
+
+/** A receita que já está certa (parcelas do consórcio + vendas a receber) paga a dívida em aberto? No total e mês a mês.
+ *  Situação do mês: "sobra", "vendas" (falta, mas a média de vendas novas cobre) ou "falta". */
+export function cobertura(a, s) {
+  const divida = s.pagar.total, receita = r2(s.receber.total + s.receberCotas.total), falta = r2(divida - receita);
+  const linhas = (a.meses || []).map((m, n) => {
+    const rec = r2(m.consorcio + m.avulsas), sobra = r2(rec - m.sai);
+    return { ym: m.ym, atual: n === 0, divida: m.sai, receita: rec, sobra, situacao: sobra >= 0 ? "sobra" : n && sobra + a.ritmo >= 0 ? "vendas" : "falta" };
+  }).filter((m) => m.divida || m.receita);
+  // Meses que ainda vêm com boleto: é o prazo que as vendas novas têm para completar.
+  const prazo = linhas.filter((m) => !m.atual && m.divida).length;
+  return { divida, receita, falta, prazo, mesesDeVenda: falta > 0 && a.ritmo > 0 ? Math.ceil(falta / a.ritmo) : 0, linhas };
+}

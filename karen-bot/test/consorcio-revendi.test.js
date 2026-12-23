@@ -146,3 +146,11 @@ test("conferência mostra só o que está em aberto: 2025 e o que o bot resolve 
   const x = Q.conferencia(vendas, { cotas: lig, conferir: [{ nome: "Zoe", codigo: "G1", ym: "2025-12" }] }, [{ ...g3(), inicio: "2026-04" }]);
   assert.deepEqual(x.porGrupo, { G3: 2 }); assert.deepEqual([x.semGrupo.length, x.divergentes.length], [0, 0]);
 });
+
+test("a receita paga a dívida? números de 23/12/2026", () => {
+  const meses = [["2026-12", 0, 359.43, 139.9], ["2027-01", 1350, 717.3, 1930.09], ["2027-02", 850, 119.9, 1541.6], ["2027-03", 500, 0, 978.24], ["2027-04", 0, 0, 0]].map(([ym, consorcio, avulsas, sai]) => ({ ym, consorcio, avulsas, sai }));
+  const s = { pagar: { total: 4589.83 }, receber: { total: 1196.63 }, receberCotas: { total: 2700 } }, c = Q.cobertura({ meses, ritmo: 850 }, s);
+  assert.equal(c.falta, 693.2); assert.equal(c.mesesDeVenda, 1); assert.equal(c.prazo, 3);
+  assert.deepEqual(c.linhas.map((m) => [m.sobra, m.situacao]), [[219.53, "sobra"], [137.21, "sobra"], [-571.7, "vendas"], [-478.24, "vendas"]]);
+  assert.deepEqual(Q.cobertura({ meses, ritmo: 100 }, s).linhas.map((m) => m.situacao).slice(2), ["falta", "falta"]);
+});
