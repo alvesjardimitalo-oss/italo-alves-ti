@@ -76,7 +76,7 @@ test("análise: lucro provável, caixa por mês e risco de quem já retirou", ()
   const d = { recebimentos: [...parcelas("1", 50, meses("2026-04", 10), 9), ...parcelas("2", 50, meses("2026-04", 10), 9)], despesas: [{ valor: 300, venc: "2027-02-05", pago: "" }, { valor: 200, venc: "2026-12-01", pago: "2026-12-01" }], compras: [{ data: "2026-05-01", total: 500 }], estoqueCusto: 100 };
   const a = Q.analise(vendas, d, [{ nome: "Batom", unidades: 1, preco: 23.9, custo: 103.9 }], "2026-12-23");
   assert.equal(a.lucro, 195); // 1000 vendidos − 400 que saíram − 500 × 0,81
-  assert.equal(a.premiosPendentes, 500); assert.equal(a.risco, 50); assert.equal(a.caixaEsperado, 700); assert.equal(a.ultimaCota, "2027-01");
+  assert.equal(a.premiosPendentes, 500); assert.equal(a.risco, 0); // paga em dia assert.equal(a.caixaEsperado, 700); assert.equal(a.ultimaCota, "2027-01");
   assert.deepEqual(a.meses.map((m) => m.saldo), [0, 100, -300, 0, 0]); assert.equal(a.custoEstranho.length, 1);
 });
 
@@ -117,4 +117,16 @@ test("cota de 350, compra de 430: custo zerado, um item com a diferença e o res
   assert.deepEqual([x.resgates.usado, x.resgates.diferenca, x.resgates.custo, x.resgates.lucro, x.vendas.qtd], [350, 80, 348.3, 81.7, 0]); // 430 × 0,81
   const comum = { ...ret, id: "3", itens: [{ nome: "Kit", qtd: 1, preco: 80, custo: 60 }, { nome: "Amostra", qtd: 1, preco: 0, custo: 0, brinde: true }], lucro: 20 };
   assert.equal(Q.tipoVenda(comum, cl), "normal"); // brinde não é retirada
+});
+
+test("sorteio: uma por mês em cada grupo; quem falta e quando o prêmio pesa no caixa", () => {
+  const pessoas = ["5533999990011", "5533999990012", "5533999990013", "5533999990014"];
+  const cotas = pessoas.map((t, i) => ({ ...cota(String(i + 1), "P" + i, t), data: "2026-10-01" }));
+  const ret = { id: "9", data: "2026-10-20", cliente: "P0", whatsapp: pessoas[0], valor: 0.02, lucro: 0.02, desconto: 0, obs: "", itens: [{ nome: "Kit", qtd: 1, preco: 0.02, custo: 0 }] };
+  const vendas = [...cotas, ret], rec = cotas.flatMap((c) => parcelas(c.id, 50, meses("2026-10", 4), 3)), lig = cotas.map((c) => ({ venda: c.id, codigo: "G8" }));
+  const p = Q.proximosPremios(vendas, rec, lig, "2026-12-23");
+  assert.deepEqual(p.map((x) => x.ym), ["2026-12", "2026-12", "2027-01"]); // a de novembro atrasou: entra no mês atual
+  assert.deepEqual(p[0].faltam, ["P1", "P2", "P3"]); assert.equal(Q.premioUsado(ret), 500);
+  const a = Q.analise(vendas, { recebimentos: rec, despesas: [], compras: [], estoqueCusto: 0, cotas: lig }, [], "2026-12-23");
+  assert.deepEqual(a.meses.slice(0, 2).map((m) => [m.premios, m.saldo]), [[810, -810], [405, -205]]);
 });
