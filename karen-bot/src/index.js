@@ -444,7 +444,9 @@ async function verificarGrupos() {
     const antes = estado.vistos[g.id];
     const agora = {};
     for (const m of g.membros || []) agora[m.id] = { pagos: Object.keys(m.pagos || {}).filter((k) => m.pagos[k]), resgate: m.resgatadoEm || "" };
-    if (antes) {
+    if (antes && g.atualizadoPor === "consolidado") {
+      await enviar("pagamentos", { content: `📦 **${g.codigo}** (2025) consolidado: ${(g.membros || []).length} pessoa(s) com tudo pago e prêmio entregue.` });
+    } else if (antes) {
       const linhas = [], origem = { "bot-discord": "", revendi: " _(pelo Revendi)_" }[g.atualizadoPor] ?? " _(pelo painel)_";
       for (const m of g.membros || []) {
         const a = antes[m.id] || { pagos: [], resgate: "" };
@@ -911,7 +913,7 @@ function camposResultado(titulo, x) {
   return { name: titulo, inline: false, value: curto([
     `🛍️ Vendas de produtos: **${C.brl(x.vendas.total)}** (${x.vendas.qtd}) · custo ${C.brl(x.vendas.custo)} · lucro **${C.brl(x.vendas.lucro)}**`,
     `🤝 Consórcio: recebido ${C.brl(x.cotas.recebido)}` + (x.cotas.qtd ? ` · ${x.cotas.qtd} cota(s) nova(s), ${C.brl(x.cotas.total)}` : ""),
-    x.resgates.qtd ? `🎁 Resgates: ${x.resgates.qtd} · ${C.brl(x.resgates.usado)} em prêmio · custo ${C.brl(x.resgates.custo)}${x.resgates.semCusto ? " (estimado em parte)" : ""} · lucro ${C.brl(x.resgates.lucro)}` : "",
+    x.resgates.qtd ? `🎁 Resgates: ${x.resgates.qtd} · ${C.brl(x.resgates.usado)} em prêmio + ${C.brl(x.resgates.diferenca)} de diferença paga · custo ${C.brl(x.resgates.custo)}${x.resgates.semCusto ? " (estimado em parte)" : ""} · lucro ${C.brl(x.resgates.lucro)}` : "",
     x.proprias.qtd ? `🏠 Uso próprio/brindes: custo ${C.brl(x.proprias.custo)}` : "",
     `💰 **Lucro real: ${C.brl(x.lucroReal)}** · no Revendi aparece ${C.brl(x.lucroRevendi)}`,
     `📥 Compras: ${x.compras ? `**${C.brl(x.compras.total)}** (${x.compras.qtd})` : semDado}`,
@@ -923,7 +925,7 @@ function conteudoPosicao(periodos) {
   const e = new EmbedBuilder().setColor(COR).setTitle(`📊 Posição da empresa · ${C.dataBR(hoje)}`);
   if (!posicaoRV || !temPainel()) return { embeds: [e.setDescription("Ainda não li os dados do Revendi. Use `/revendi sincronizar`.")] };
   periodos = periodos || [[C.rotuloMes(ym, true), ym + "-01", hoje], [`Ano de ${hoje.slice(0, 4)}`, hoje.slice(0, 4) + "-01-01", hoje]];
-  for (const [t, ini, fim] of periodos) e.addFields(camposResultado("📅 " + t, Q.resultado(painelRV.todas, posicaoRV, ini, fim, clientesCota)));
+  for (const [t, ini, fim] of periodos) e.addFields(camposResultado("📅 " + t, Q.resultado(painelRV.todas, posicaoRV, ini, fim, clientesCota, painelRV.produtos)));
   const s = Q.situacaoAtual(painelRV.todas, posicaoRV, painelRV.produtos, hoje, clientesCota), venc = (x) => (x.vencido ? ` · ⚠️ vencido ${C.brl(x.vencido)}` : "");
   e.addFields({ name: "📌 Hoje", value: [
     `💳 A receber de vendas: **${C.brl(s.receber.total)}**${venc(s.receber)}`,
@@ -944,7 +946,7 @@ function embedAnalise() {
     a.lucro === null ? "Lucro provável: não consegui ler as compras ou o estoque." : `💰 **Lucro provável desde o começo: ${C.brl(a.lucro)}** (margem ${a.margemReal}%). O Revendi mostra ${C.brl(a.lucroRevendi)} porque não desconta os prêmios.`,
     `🤝 ${a.parteConsorcio}% do dinheiro recebido vem do consórcio` + (a.ultimaCota ? `; a última parcela já contratada é de ${C.rotuloMes(a.ultimaCota, true)}.` : "."),
     `🎁 Prêmios contratados e não retirados: ${C.brl(a.premiosPendentes)}, uns ${C.brl(a.custoPendente)} em produtos.`,
-    a.caixaEsperado === null ? "" : `🏦 Pelos lançamentos deveria haver **${C.brl(a.caixaEsperado)}** em conta. Menos que isso é retirada ou despesa não lançada.`,
+    a.caixaEsperado === null ? "" : `🏦 Pelos lançamentos 2026 deveria ter deixado **${C.brl(a.caixaEsperado)}** em conta. Menos que isso é retirada ou despesa não lançada.`,
   ].filter(Boolean).join("\n"));
   if (a.meses) e.addFields({ name: "📆 Caixa já contratado (sem vendas novas)", value: a.meses.map((m, n) => `${m.saldo < 0 ? "🔴" : "🟢"} **${n ? mes(m.ym) : "até o fim de " + mes(m.ym)}**: entra ${C.brl(m.consorcio + m.avulsas)} · sai ${C.brl(m.sai)} · **${C.brl(m.saldo)}**`).join("\n") });
   const ruins = (a.meses || []).filter((m) => m.saldo < 0), limite = C.somarMes(C.mesAtual(), 3);
@@ -957,10 +959,9 @@ function embedAnalise() {
     a.qtd3 && a.margem3 < 25 ? `Subir a margem das vendas avulsas: ${a.margem3}% nos últimos 3 meses (mínimo sugerido: 25%).` : "",
     a.abaixoCusto.length ? `Vendido abaixo do custo: ${curto(a.abaixoCusto.map((v) => `${C.primeiroNome(v.cliente)} ${C.dataBR(v.data).slice(0, 5)}`).join(", "), 200)}.` : "",
     a.custoEstranho.length ? `Conferir o custo cadastrado: ${curto(a.custoEstranho.map((p) => p.nome).join(", "), 200)}.` : "",
-    a.semCusto ? `${a.semCusto} retirada(s) sem o custo de todos os produtos; estimei pela média.` : "",
   ].filter(Boolean);
   e.addFields({ name: "✅ O que fazer", value: curto(fazer.map((x, n) => `${n + 1}. ${x}`).join("\n") || "Nada urgente.", 1024) });
-  return e.setFooter({ text: "Estimativa calculada dos lançamentos do Revendi; compras de 2025 não estão lançadas lá" });
+  return e.setFooter({ text: "2025 encerrado · custo zerado nas retiradas é trocado pelo custo verdadeiro do produto ou pela média" });
 }
 function periodoPosicao(p) {
   const hoje = CR.hojeISO(), ym = hoje.slice(0, 7), ant = C.somarMes(ym, -1);
@@ -977,6 +978,7 @@ function embedConferir() {
     .setDescription(cotas.length ? Object.entries(por).map(([g, n]) => `**${g}**: ${n} cota(s) ligada(s)`).join(" · ") || "Nenhuma cota ligada a grupo." : "Nenhuma cota lida do Revendi ainda.")
     .addFields({ name: "Cota no Revendi sem grupo no painel", value: linhas(fora.map((c) => `${c.cliente} · ${C.brl(c.valor)} · ${c.pagas}/${c.total} pagas`)) },
       { name: "No grupo, mas sem venda da cota no Revendi", value: linhas(semVenda) },
+      { name: "Retirada sem o valor do prêmio usado (escreva na observação)", value: linhas(painelRV.todas.filter((v) => v.data >= Q.INICIO_ABERTO && Q.tipoVenda(v, clientesCota) === "resgate" && Q.semValorDoPremio(v)).map((v) => `${v.cliente} · ${C.dataBR(v.data)} · pagou ${C.brl(v.valor)}`)) },
       { name: "Paga aqui e em aberto no Revendi", value: linhas((posicaoRV?.conferir || []).map((x) => `${x.nome} · ${x.codigo} · ${C.rotuloMes(x.ym, true)}`)) });
 }
 async function desempenhoSemanal() {

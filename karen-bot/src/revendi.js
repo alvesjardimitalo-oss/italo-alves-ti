@@ -309,6 +309,11 @@ async function sincronizarConsorcio(vendas, brutos, inicio, fim, agora, log) {
     try { await db.alterarConsorcio(g.id, (membros) => (Q.aplicarBaixas(membros, doGrupo).mudou ? membros : null), "revendi"); log(`Revendi: baixas do ${g.codigo} atualizadas`); }
     catch (e) { log(`Revendi (baixas do ${g.codigo}): ${e.message}`); }
   }
+  for (const g of grupos) {
+    if (!Q.consolidar(g, structuredClone(g.membros || []), agoraSP().data)) continue;
+    try { await db.alterarConsorcio(g.id, (membros, atual) => (Q.consolidar(atual, membros, agoraSP().data) ? membros : null), "consolidado"); log(`Consórcio: ${g.codigo} de 2025 consolidado`); }
+    catch (e) { log(`Consórcio (consolidar ${g.codigo}): ${e.message}`); }
+  }
   // Cada parte pode faltar (permissão do usuário no Revendi): o relatório diz o que não foi lido.
   const tentar = async (nome, f) => { try { return await f(); } catch (e) { log(`Revendi (${nome}): ${e.message}`); return null; } };
   const despesas = await tentar("contas a pagar", async () => (await listarLancamentos("expense", inicio, fim)).map((p) => ({ valor: num(p.amount), venc: dia(p.expected_date),

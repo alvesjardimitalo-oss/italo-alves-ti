@@ -126,7 +126,7 @@ se ela mudar, a sincronização para e avisa em #logs-do-bot, e o resto do bot s
   leitura dos recebimentos com vencimento de 800 dias atrás a 400 dias à frente, das vendas, das compras e das contas a pagar.
 - **Consórcio:** a venda do produto **Cota Consórcio…** é ligada ao membro do grupo (WhatsApp ou nome, mesma mensalidade, mesmos meses).
   A baixa feita no Revendi marca o mês no grupo; baixa feita à mão no painel/Discord fica e aparece em `/revendi consorcio` para conferir.
-  A cota ligada a um grupo sai do crediário. Resgate = venda com "consórcio" na observação.
+  A cota ligada a um grupo sai do crediário. Resgate = venda com "consórcio" na observação, por R$ 0,00 ou em que a cliente do grupo pagou só a diferença; custo zerado vira o custo verdadeiro do produto. 2025 está encerrado (grupos G1 e G2 baixados sozinhos).
 - **📊 Posição da empresa** (`/revendi posicao`, botão na central e painel fixado em #desempenho): vendas, custo, lucro real, compras, caixa,
   a receber, a pagar, prêmios a retirar e estoque. **🧠 Análise** (`/revendi analise`): lucro provável, caixa dos próximos meses, riscos e o que fazer. O lucro real só conta a cota quando o prêmio é retirado.
 - Grava as parcelas em `ti/base/crediario` (cliente, WhatsApp, valor, vencimento, pago) e só os totais de vendas por dia

@@ -46,7 +46,7 @@ test("posição: cota não vira lucro na venda; o resgate dá o lucro real", () 
     despesas: [{ valor: 100, venc: "2026-12-05", pago: "2026-12-05", compra: true }, { valor: 80, venc: "2026-12-10", pago: "", compra: true }], compras: [{ data: "2026-12-04", total: 180 }], estoqueCusto: 1000 };
   const x = Q.resultado(vendas, d, "2026-12-01", "2026-12-31");
   assert.deepEqual(x.vendas, { qtd: 1, total: 149.9, custo: 127.42, lucro: 22.48 });
-  assert.deepEqual(x.resgates, { qtd: 1, usado: 328.56, custo: 239.23, lucro: 89.33, semCusto: 0 });
+  assert.deepEqual(x.resgates, { qtd: 1, usado: 328.56, custo: 239.23, lucro: 89.33, diferenca: 0, semCusto: 0 });
   assert.equal(x.cotas.recebido, 50); assert.equal(x.lucroReal, 81.81); assert.equal(x.lucroRevendi, -246.75);
   assert.equal(x.compras.total, 180); assert.equal(x.saiu, 100); assert.equal(x.entrou, 50);
   const s = Q.situacaoAtual(vendas, d, [{ unidades: 2, preco: 10 }], "2026-12-23");
@@ -78,4 +78,43 @@ test("análise: lucro provável, caixa por mês e risco de quem já retirou", ()
   assert.equal(a.lucro, 195); // 1000 vendidos − 400 que saíram − 500 × 0,81
   assert.equal(a.premiosPendentes, 500); assert.equal(a.risco, 50); assert.equal(a.caixaEsperado, 700); assert.equal(a.ultimaCota, "2027-01");
   assert.deepEqual(a.meses.map((m) => m.saldo), [0, 100, -300, 0, 0]); assert.equal(a.custoEstranho.length, 1);
+});
+
+test("custo zerado de propósito na retirada volta ao custo do produto; sem histórico, vai pela média", () => {
+  const venda = { id: "1", data: "2026-10-01", cliente: "Bia", whatsapp: BIA, valor: 100, lucro: 30, desconto: 0, obs: "", itens: [{ produtoId: "7", nome: "Batom", qtd: 1, preco: 100, custo: 70 }] };
+  const ret = (itens) => ({ id: "2", data: "2026-10-02", cliente: "Ana", whatsapp: ANA, valor: 0, lucro: 0, desconto: 0, obs: "Valor da compra 200,00 pago com consórcio", itens });
+  const custos = Q.custosConhecidos([venda], [{ id: "8", preco: 23.9, custo: 103.9 }]);
+  assert.equal(custos.has("8"), false); // custo cadastrado errado não vale
+  assert.deepEqual(Q.custoReal(ret([{ produtoId: "7", nome: "Batom", qtd: 2, preco: 0, custo: 0 }]), custos, 0.8), { custo: 140, estimado: true });
+  assert.deepEqual(Q.custoReal(ret([{ produtoId: "9", nome: "Outro", qtd: 2, preco: 0, custo: 0 }]), custos, 0.8), { custo: 160, estimado: true });
+});
+
+test("cliente do consórcio que pagou só a diferença, sem observação, é retirada; compra comum dela não é", () => {
+  const clientes = new Set([ANA.slice(-11)]), v = (valor, custo, x = {}) => ({ cliente: "Ana", whatsapp: ANA, valor, lucro: valor - custo, desconto: 0, obs: "", itens: [{ nome: "Kit", qtd: 1, preco: valor, custo }], ...x });
+  assert.equal(Q.tipoVenda(v(74.8, 307.11), clientes), "resgate"); assert.equal(Q.premioUsado(v(74.8, 307.11)), 304.35);
+  assert.equal(Q.tipoVenda(v(58.6, 0), clientes), "resgate"); assert.equal(Q.semValorDoPremio(v(58.6, 0)), true);
+  assert.equal(Q.tipoVenda(v(114.9, 76.4), clientes), "normal"); assert.equal(Q.tipoVenda(v(60, 72.66), clientes), "normal"); // promoção com pouco prejuízo
+  assert.equal(Q.tipoVenda({ ...v(74.8, 307.11), whatsapp: BIA, cliente: "Bia" }, clientes), "normal");
+});
+
+test("2025 consolidado: baixa uma vez, sem mexer em 2026, e não conta como prêmio a entregar", () => {
+  const g = { ...grupo("v", "G1", 35, "2025-07", [["m1", "Ana", ANA, { "2025-07": "2025-07-01" }], ["m2", "Bia", BIA]]), premio: 350 };
+  g.membros[1].resgatadoEm = "2026-04-11";
+  assert.equal(Q.consolidar(g, g.membros, "2026-12-23"), true);
+  assert.equal(Object.keys(g.membros[0].pagos).length, 10); assert.equal(g.membros[0].pagos["2025-07"], "2025-07-01"); assert.equal(g.membros[0].resgatadoEm, "2026-12-23"); assert.equal(g.membros[1].resgatadoEm, "2026-04-11");
+  assert.equal(Q.consolidar(g, g.membros, "2026-12-24"), false);
+  const n = g3(); assert.equal(Q.consolidar(n, n.membros, "2026-12-23"), false); assert.equal(n.membros[0].resgatadoEm, undefined);
+  const velha = { ...cota("1", "Ana", ANA, 350), data: "2025-07-01" }, nova = cota("2", "Ana", ANA), ret = { id: "3", data: "2026-07-01", cliente: "Ana", whatsapp: ANA, valor: 0, lucro: -100, desconto: 120, obs: "consórcio", itens: [{ nome: "Kit", qtd: 1, preco: 120, custo: 100 }] };
+  assert.deepEqual(Q.premios([velha, nova, ret], parcelas("2", 50, meses("2026-04", 10), 9)), { aberto: 380, devido: 330, antigo: 350 });
+});
+
+test("cota de 350, compra de 430: custo zerado, um item com a diferença e o resto a zero", () => {
+  const c = { ...cota("1", "Ana", ANA, 350), data: "2026-05-01" };
+  const ret = { id: "2", data: "2026-09-10", cliente: "Ana", whatsapp: ANA, valor: 80, lucro: 80, desconto: 0, obs: "", itens: [{ produtoId: "a", nome: "Perfume", qtd: 1, preco: 80, custo: 0 }, { produtoId: "b", nome: "Creme", qtd: 1, preco: 0, custo: 0 }] };
+  const vendas = [c, ret], cl = Q.clientesDasCotas(vendas);
+  assert.equal(Q.tipoVenda(ret, cl), "resgate"); assert.equal(Q.premioUsado(ret), 350); assert.equal(Q.semValorDoPremio(ret), false);
+  const x = Q.resultado(vendas, { recebimentos: [], despesas: null, compras: null }, "2026-09-01", "2026-09-30", cl);
+  assert.deepEqual([x.resgates.usado, x.resgates.diferenca, x.resgates.custo, x.resgates.lucro, x.vendas.qtd], [350, 80, 348.3, 81.7, 0]); // 430 × 0,81
+  const comum = { ...ret, id: "3", itens: [{ nome: "Kit", qtd: 1, preco: 80, custo: 60 }, { nome: "Amostra", qtd: 1, preco: 0, custo: 0, brinde: true }], lucro: 20 };
+  assert.equal(Q.tipoVenda(comum, cl), "normal"); // brinde não é retirada
 });
