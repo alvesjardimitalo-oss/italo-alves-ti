@@ -28,6 +28,8 @@ globalThis.fetch = async (url, op = {}) => {
   }
   if (p.endsWith("/sales-v2")) { const o = Number(q.get("offset")); return ok(vendas.slice(o, o + limiteServidor)); }
   if (p.includes("/sales-v2/")) return ok({ items: [] });
+  if (p.endsWith("/purchases")) return ok({ rows: [{ id: 1, date: em(-3), total: 90 }], total: 1 });
+  if (p.endsWith("/products/count")) return ok({ total_value: 77 });
   if (p.endsWith("/clients")) return ok([{ id: 1, name: "Ana" }]);
   if (p.endsWith("/v2/products")) return ok({ rows: [] });
   throw new Error("rota " + p);
@@ -91,4 +93,19 @@ test("data sem hora não volta um dia", () => {
   assert.equal(R.converterVenda({ id: 1, date: "2026-12-23" }).data, "2026-12-23");
   assert.equal(R.converterVenda({ id: 1, date: "2026-12-23T00:00:00.000Z" }).data, "2026-12-23");
   assert.equal(R.converterVenda({ id: 1, date: "2026-12-24T01:30:00.000Z" }).data, "2026-12-23");
+});
+
+test("consórcio inteiro pela sincronização: baixa no grupo, fora do crediário, posição gravada", async () => {
+  const hoje = new Date(), ym = (n) => { const d = new Date(Date.UTC(hoje.getUTCFullYear(), hoje.getUTCMonth() + n, 10, 3)); return d; };
+  const s = (v) => ({ stringValue: v }), i = (v) => ({ integerValue: String(v) });
+  docs.set("consorcios/g", { codigo: s("G7"), valorParcela: i(50), parcelas: i(10), inicio: s(ym(-3).toISOString().slice(0, 7)),
+    membros: { arrayValue: { values: [{ mapValue: { fields: { id: s("m1"), nome: s("Ana"), whatsapp: s("5533999990001"), pagos: { mapValue: { fields: {} } } } } }] } } });
+  vendas = [{ id: 5000, date: em(-100), value: 500, profit: 500, paid_amount: 150, client: { name: "ANA", phone: "33999990001" } }];
+  recebimentos = Array.from({ length: 10 }, (_, n) => ({ id: 9000 + n, amount: 50, sale_id: 5000, paid: n < 3, payment_method: n < 3 ? "pix" : "installment_credit", expected_date: ym(n - 3).toISOString(), payment_date: n < 3 ? em(-1) : null, sale: { client: { name: "ANA", phone: "33999990001" } } }));
+  await sincronizar();
+  const g = await db.obter("consorcios", "g");
+  assert.equal(Object.keys(g.membros[0].pagos).length, 3); assert.equal(g.atualizadoPor, "revendi"); assert.equal(g.membros[0].revendi.venda, "5000");
+  assert.equal(R.pegarParcelas().filter((p) => p.venda === "5000").length, 0);
+  const pos = R.abrirPainel(await db.obter("botKaren", "revendiPosicao"));
+  assert.equal(pos.cotas[0].codigo, "G7"); assert.equal(pos.compras[0].total, 90); assert.equal(pos.estoqueCusto, 77); assert.ok(Array.isArray(pos.despesas));
 });

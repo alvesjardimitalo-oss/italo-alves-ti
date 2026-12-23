@@ -123,7 +123,12 @@ Feito com o exemplo oficial do suporte do Revendi (19/11/2026). Usa a **API inte
 se ela mudar, a sincronização para e avisa em #logs-do-bot, e o resto do bot segue normal. O bot **só lê**.
 
 - A cada 30 min: login com o usuário de integração (token de 1 dia renovado sozinho; após 30 dias, login de novo),
-  leitura das parcelas de **crediário/fiado** com vencimento de 180 dias atrás a 150 dias à frente, e dos totais de vendas.
+  leitura dos recebimentos com vencimento de 800 dias atrás a 400 dias à frente, das vendas, das compras e das contas a pagar.
+- **Consórcio:** a venda do produto **Cota Consórcio…** é ligada ao membro do grupo (WhatsApp ou nome, mesma mensalidade, mesmos meses).
+  A baixa feita no Revendi marca o mês no grupo; baixa feita à mão no painel/Discord fica e aparece em `/revendi consorcio` para conferir.
+  A cota ligada a um grupo sai do crediário. Resgate = venda com "consórcio" na observação.
+- **📊 Posição da empresa** (`/revendi posicao`, botão na central e painel fixado em #desempenho): vendas, custo, lucro real, compras, caixa,
+  a receber, a pagar, prêmios a retirar e estoque. O lucro real só conta a cota quando o prêmio é retirado.
 - Grava as parcelas em `ti/base/crediario` (cliente, WhatsApp, valor, vencimento, pago) e só os totais de vendas por dia
   em `ti/base/botKaren/revendiVendas`. Telefones sem DDD recebem o DDD 33.
 - No Discord: 💳 Crediário e 🛍️ Vendas no **resumo do dia**, *Crediário de hoje* em **#cobrancas** às 9h com cobrança
